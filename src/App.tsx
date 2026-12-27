@@ -1,210 +1,86 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { FileText, Clock, BarChart3, Settings as SettingsIcon, Bell, Brain, PenTool, BookOpen } from 'lucide-react';
-import CreateFile from './components/CreateFile';
-import FileTracker from './components/FileTracker';
-import Analytics from './components/Analytics';
-import Settings from './components/Settings';
-import Chatbot from './components/Chatbot';
-import GovtDraftingSkills from './components/GovtDraftingSkills';
-import { SavedFile, UserProfile } from './types';
+import { BarChart3, BookOpen, FilePen, FolderOpen, Inbox, LogOut, Menu, Search, Send, Settings as Cog, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { api, go, useLoad, type Me } from './api.ts';
+import Dashboard from './pages/Dashboard.tsx';
+import Inward from './pages/Inward.tsx';
+import { DocumentList, OutwardRegister } from './pages/Outward.tsx';
+import Files from './pages/Files.tsx';
+import SignIn from './pages/SignIn.tsx';
+import { Ctx, Loading, Problem, bi, can } from './ui.tsx';
+import { ROLES } from './shared/presets.ts';
+
+const DocPage = lazy(() => import('./pages/DocPage.tsx'));
+const Guide = lazy(() => import('./pages/Guide.tsx'));
+const Settings = lazy(() => import('./pages/Settings.tsx'));
+
+const NAV = [
+  ['', 'Dashboard', 'मुख्य पृष्ठ', BarChart3], ['inward', 'Letters received', 'आगत पंजी', Inbox], ['documents', 'Drafts and approval', 'प्रारूप एवं अनुमोदन', FilePen],
+  ['outward', 'Dispatch register', 'निर्गत पंजी', Send], ['files', 'Files', 'संचिका पंजी', FolderOpen], ['guide', 'Rules and guide', 'नियम एवं मार्गदर्शिका', BookOpen], ['settings', 'Settings', 'सेटिंग', Cog],
+] as const;
+
+function SearchBox() {
+  const [q, setQ] = useState(''), [term, setTerm] = useState(''), box = useRef<HTMLDivElement>(null);
+  useEffect(() => { const t = setTimeout(() => setTerm(q.trim()), 250); return () => clearTimeout(t); }, [q]);
+  useEffect(() => { const f = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setQ(''); }; document.addEventListener('mousedown', f); return () => document.removeEventListener('mousedown', f); }, []);
+  const { data } = useLoad(term.length > 1 ? `/search?q=${encodeURIComponent(term)}` : null);
+  const groups = data ? [
+    ['Letters received (आगत)', data.inward.map((x: any) => [`inward/${x.id}`, `${x.diary_no}/${x.year}`, x.subject, x.sender])],
+    ['Documents (दस्तावेज)', data.documents.map((x: any) => [`document/${x.id}`, x.letter_no || x.status, x.subject, x.recipient])],
+    ['Files (संचिका)', data.files.map((x: any) => [`files/${x.id}`, x.file_no, x.subject, x.holder])],
+  ] as [string, string[][]][] : [];
+  return <div ref={box} className="relative max-w-xl flex-1" onKeyDown={e => e.key === 'Escape' && setQ('')}>
+    <Search size={17} className="absolute left-3 top-3 text-slate-400" aria-hidden />
+    <input type="search" className="inp pl-9" aria-label="Search all registers (सभी पंजियों में खोजें)" placeholder="Number, subject or name (संख्या, विषय या नाम)" value={q} onChange={e => setQ(e.target.value)} />
+    {q.trim().length > 1 && data && <div className="absolute inset-x-0 top-12 z-30 max-h-[70vh] overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+      {groups.every(g => !g[1].length) && <p className="p-3 text-sm text-slate-500">Nothing found (कुछ नहीं मिला)</p>}
+      {groups.map(([h, rows]) => rows.length > 0 && <div key={h} className="mb-1"><p className="px-2 py-1 text-xs font-semibold text-slate-500">{h}</p>{rows.map(r => <a key={r[0]} href={'#/' + r[0]} onClick={() => setQ('')} className="block rounded px-2 py-1.5 text-sm hover:bg-slate-100"><b>{r[1]}</b> {r[2]} <span className="text-slate-500">{r[3]}</span></a>)}</div>)}
+    </div>}
+  </div>;
+}
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<UserProfile>(() => {
-    const saved = localStorage.getItem('current_user');
-    return saved ? JSON.parse(saved) : { name: 'Clerk', office: 'District Office', role: 'Data Entry Operator' };
-  });
-
-  const [savedFiles, setSavedFiles] = useState<SavedFile[]>(() => {
-    const saved = localStorage.getItem('saved_files');
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  const [activeTab, setActiveTab] = useState<'create' | 'skills' | 'tracker' | 'analytics' | 'settings'>('create');
-  const [showNotifications, setShowNotifications] = useState(false);
-  const notificationRef = useRef<HTMLDivElement>(null);
-
+  const [me, setMe] = useState<Me | null>(null), [error, setError] = useState(''), [hash, setHash] = useState(location.hash);
+  const [msg, setMsg] = useState<{ m: string; bad?: boolean } | null>(null), [menu, setMenu] = useState(false);
+  const loadMe = useCallback(() => { api<Me>('GET', '/me').then(x => { setMe(x); setError(''); }, e => setError(e.message)); }, []);
+  const toast = useCallback((m: string, bad?: boolean) => setMsg({ m, bad }), []);
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (notificationRef.current && !notificationRef.current.contains(event.target as Node)) {
-        setShowNotifications(false);
-      }
-    };
+    loadMe();
+    const out = () => setMe(x => x && { ...x, user: null });
+    // An editor with unsaved text can stop a change of page.
+    let last = location.hash;
+    const nav = () => { if (location.hash === last) return; if (window.unsaved && !confirm('Leave without saving? Your changes will be lost. (बिना सहेजे छोड़ें?)')) { history.replaceState(null, '', last || '#/'); return; } window.unsaved = false; last = location.hash; setHash(last); setMenu(false); window.scrollTo(0, 0); };
+    window.addEventListener('signed-out', out); window.addEventListener('hashchange', nav);
+    return () => { window.removeEventListener('signed-out', out); window.removeEventListener('hashchange', nav); };
+  }, [loadMe]);
+  useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(null), msg.bad ? 9000 : 4000); return () => clearTimeout(t); }, [msg]);
 
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  if (error && !me) return <div className="mx-auto max-w-lg p-10"><Problem text={error} retry={loadMe} /></div>;
+  if (!me) return <Loading />;
+  if (me.setup || !me.user || !me.settings) return <SignIn setup={me.setup} done={loadMe} />;
 
-  useEffect(() => {
-    localStorage.setItem('current_user', JSON.stringify(currentUser));
-  }, [currentUser]);
-
-  useEffect(() => {
-    localStorage.setItem('saved_files', JSON.stringify(savedFiles));
-  }, [savedFiles]);
-
-  const handleSaveFile = (file: SavedFile) => {
-    setSavedFiles(prev => [...prev, file]);
-  };
-
-  const handleUpdateStatus = (id: number, status: 'draft' | 'pending' | 'completed') => {
-    setSavedFiles(prev => prev.map(f => f.id === id ? { ...f, status, updatedAt: new Date().toISOString() } : f));
-  };
-
-  const handleDeleteFile = (id: number) => {
-    setSavedFiles(prev => prev.filter(f => f.id !== id));
-  };
-
-  const handleClearData = () => {
-    setSavedFiles([]);
-  };
-
-  const pendingCount = savedFiles.filter(f => f.status === 'pending').length;
-  const notifications = savedFiles.filter(f => f.status === 'pending');
-  const totalTimeSaved = savedFiles.reduce((acc, file) => acc + (parseInt(file.estimatedSavings) || 45), 0);
-
-  return (
-    <div className="min-h-screen bg-gray-50 font-sans text-gray-900">
-      {/* Header */}
-      <header className="bg-white shadow-sm border-b border-gray-200 sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 bg-blue-600 rounded-lg flex items-center justify-center shadow-sm relative overflow-hidden">
-                <Brain className="w-6 h-6 text-white absolute -left-1 -top-1 opacity-80" />
-                <PenTool className="w-5 h-5 text-white absolute bottom-1.5 right-1.5" />
-              </div>
-              <div>
-                <h1 className="text-xl font-bold text-gray-900 tracking-tight">DEO/DPO Office AI Operating System</h1>
-                <p className="text-sm text-gray-500">{currentUser.name} • {currentUser.office}</p>
-              </div>
-            </div>
-            
-            <div className="flex items-center space-x-4">
-              <div className="hidden md:flex items-center space-x-2 bg-green-50 px-3 py-1.5 rounded-full border border-green-200">
-                <Clock className="w-4 h-4 text-green-600" />
-                <span className="text-sm font-medium text-green-800">
-                  {Math.floor(totalTimeSaved / 60)}h {totalTimeSaved % 60}m saved
-                </span>
-              </div>
-
-              {/* Notifications */}
-              <div className="relative" ref={notificationRef}>
-                <button 
-                  onClick={() => setShowNotifications(!showNotifications)} 
-                  className="relative p-2 text-gray-500 hover:bg-gray-100 rounded-full transition-colors"
-                >
-                  <Bell className="w-6 h-6" />
-                  {notifications.length > 0 && (
-                    <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white"></span>
-                  )}
-                </button>
-                
-                {showNotifications && (
-                  <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-lg border border-gray-200 z-50 overflow-hidden">
-                    <div className="p-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
-                      <h3 className="font-semibold text-gray-800">Notifications</h3>
-                      <span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full font-medium">{notifications.length} Pending</span>
-                    </div>
-                    <div className="max-h-96 overflow-y-auto">
-                      {notifications.length === 0 ? (
-                        <div className="p-6 text-center text-gray-500 text-sm">No pending tasks!</div>
-                      ) : (
-                        notifications.map(file => (
-                          <div 
-                            key={file.id} 
-                            className="p-4 border-b border-gray-50 hover:bg-gray-50 transition-colors cursor-pointer" 
-                            onClick={() => { setActiveTab('tracker'); setShowNotifications(false); }}
-                          >
-                            <div className="flex justify-between items-start mb-1">
-                              <span className="text-xs font-semibold text-gray-500">{file.fileNumber}</span>
-                              {(file.priority === 'urgent' || file.urgency === 'urgent') && (
-                                <span className="text-[10px] font-bold bg-red-100 text-red-700 px-1.5 py-0.5 rounded uppercase">Urgent</span>
-                              )}
-                            </div>
-                            <p className="text-sm text-gray-800 font-medium line-clamp-2">{file.subject}</p>
-                            <p className="text-xs text-gray-500 mt-1 flex items-center">
-                              <Clock className="w-3 h-3 mr-1" />
-                              Timeline: {file.timeline}
-                            </p>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Navigation Tabs */}
-      <div className="bg-white border-b border-gray-200 sticky top-[73px] z-30 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4">
-          <div className="flex space-x-1 overflow-x-auto hide-scrollbar">
-            {[
-              { id: 'create', label: 'Create File', icon: FileText },
-              { id: 'skills', label: 'Drafting Skills & MOP', icon: BookOpen },
-              { id: 'tracker', label: 'File Tracker', icon: Clock, badge: pendingCount },
-              { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-              { id: 'settings', label: 'Settings', icon: SettingsIcon }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id as any)}
-                className={`flex items-center space-x-2 px-5 py-3.5 font-medium text-sm transition-all relative whitespace-nowrap ${
-                  activeTab === tab.id
-                    ? 'text-blue-600 border-b-2 border-blue-600 bg-blue-50/50'
-                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
-                }`}
-              >
-                <tab.icon className="w-4 h-4" />
-                <span>{tab.label}</span>
-                {tab.badge ? (
-                  <span className="ml-1.5 bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-                    {tab.badge}
-                  </span>
-                ) : null}
-              </button>
-            ))}
-          </div>
-        </div>
+  const [path, query = ''] = hash.replace(/^#\/?/, '').split('?'), [page = '', arg = ''] = path.split('/'), params = Object.fromEntries(new URLSearchParams(query));
+  const active = page === 'document' || page === 'new' ? 'documents' : page;
+  return <Ctx.Provider value={{ me, user: me.user, office: me.settings, today: me.today, reloadMe: loadMe, toast }}>
+    <div className="min-h-screen lg:flex">
+      <aside className={`no-print fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-ink text-slate-200 lg:sticky lg:top-0 lg:h-screen lg:shrink-0 ${menu ? '' : 'max-lg:hidden'}`}>
+        <div className="border-b border-white/15 px-5 py-4"><p className="font-semibold leading-snug text-white">{me.settings.office.hi}</p><p className="mt-1 text-xs leading-snug text-slate-300">{me.settings.office.en}</p></div>
+        <nav className="flex-1 overflow-y-auto p-3" aria-label="Main (मुख्य)">{NAV.map(([k, en, hi, Icon]) => <a key={k} href={'#/' + k} aria-current={active === k ? 'page' : undefined} className={`mb-1 flex items-center gap-3 rounded-md px-3 py-2 text-sm ${active === k ? 'bg-white font-semibold text-ink' : 'hover:bg-white/10'}`}><Icon size={18} aria-hidden /><span>{en}<span className={`block text-xs font-normal ${active === k ? 'text-slate-600' : 'text-slate-300'}`}>{hi}</span></span></a>)}</nav>
+        <div className="flex items-center justify-between border-t border-white/15 px-5 py-3 text-sm"><span className="min-w-0"><b className="block truncate font-semibold text-white">{me.user.name}</b><span className="text-xs text-slate-300">{bi(ROLES[me.user.role])}</span></span><button className="rounded p-2 hover:bg-white/10" title="Sign out (लॉग-आउट)" aria-label="Sign out (लॉग-आउट)" onClick={() => { if (window.unsaved && !confirm('Sign out without saving? (बिना सहेजे लॉग-आउट करें?)')) return; window.unsaved = false; api('POST', '/logout').finally(() => { go('/'); loadMe(); }); }}><LogOut size={18} /></button></div>
+      </aside>
+      {menu && <div className="no-print fixed inset-0 z-30 bg-slate-900/40 lg:hidden" onClick={() => setMenu(false)} />}
+      <div className="min-w-0 flex-1">
+        <header className="no-print sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3 lg:px-8">
+          <button className="btn-icon lg:hidden" aria-label="Menu (मेनू)" onClick={() => setMenu(!menu)}>{menu ? <X size={20} /> : <Menu size={20} />}</button>
+          <SearchBox />
+          {can(me.user, 'write') && <a className="btn-main shrink-0" href="#/new"><FilePen size={16} aria-hidden /><span className="max-sm:sr-only">Write a letter (पत्र लिखें)</span></a>}
+        </header>
+        <main className="p-4 lg:p-8"><Suspense fallback={<Loading />}>
+          {page === '' ? <Dashboard /> : page === 'inward' ? <Inward key={query} id={+arg || undefined} params={params} /> : page === 'documents' ? <DocumentList key={query} params={params} /> : page === 'outward' ? <OutwardRegister key={query} params={params} />
+            : page === 'new' ? <DocPage key={'n' + query} params={params} /> : page === 'document' && +arg ? <DocPage key={arg + (params.edit || '')} id={+arg} params={params} /> : page === 'files' ? <Files key={query} id={+arg || undefined} params={params} /> : page === 'guide' ? <Guide /> : page === 'settings' ? <Settings />
+              : <Problem text="Page not found (पृष्ठ नहीं मिला)" />}
+        </Suspense></main>
       </div>
-
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 py-8">
-        {activeTab === 'create' && (
-          <CreateFile currentUser={currentUser} onSave={handleSaveFile} savedFiles={savedFiles} />
-        )}
-        {activeTab === 'skills' && (
-          <GovtDraftingSkills onSelectTemplate={() => setActiveTab('create')} />
-        )}
-        {activeTab === 'tracker' && (
-          <FileTracker 
-            savedFiles={savedFiles} 
-            onUpdateStatus={handleUpdateStatus} 
-            onDelete={handleDeleteFile}
-            onView={(file) => {
-              // In a real app, this might open a modal or navigate to a detail view
-              alert(`Viewing file: ${file.fileNumber}\nSubject: ${file.subject}`);
-            }}
-          />
-        )}
-        {activeTab === 'analytics' && (
-          <Analytics savedFiles={savedFiles} />
-        )}
-        {activeTab === 'settings' && (
-          <Settings 
-            currentUser={currentUser} 
-            onUpdateUser={setCurrentUser} 
-            savedFiles={savedFiles}
-            onClearData={handleClearData}
-          />
-        )}
-      </main>
-
-      {/* Global Chatbot */}
-      <Chatbot />
     </div>
-  );
+    <div aria-live="polite" className="no-print fixed bottom-4 right-4 z-50 max-w-md">{msg && <div className={`flex items-start gap-3 rounded-lg px-4 py-3 text-sm text-white shadow-lg ${msg.bad ? 'bg-red-800' : 'bg-emerald-800'}`}><span className="flex-1">{msg.m}</span><button aria-label="Dismiss (हटाएँ)" onClick={() => setMsg(null)}><X size={16} /></button></div>}</div>
+  </Ctx.Provider>;
 }

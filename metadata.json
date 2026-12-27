@@ -1,6 +1,6 @@
 {
-  "name": "DEO/DPO Office AI Operating System",
-  "description": "720° Multi-Clerk AI Operating System for Indian District Level Education and Government Offices.",
-  "requestFramePermissions": ["camera", "microphone"],
+  "name": "Office Assistant for DEO and DC offices",
+  "description": "Drafting, approval, dispatch, diary, file index and monitoring for district offices, in Hindi and English.",
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

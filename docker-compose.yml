@@ -1,0 +1,13 @@
+services:
+  office:
+    build: .
+    restart: unless-stopped
+    ports: ["3000:3000"]
+    volumes: ["office-data:/data"]
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      SETUP_CODE: ${SETUP_CODE:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+volumes:
+  office-data:
