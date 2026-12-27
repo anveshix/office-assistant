@@ -1,12 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { MessageSquare, X, Send, Loader } from 'lucide-react';
 import { chatWithAssistant } from '../services/geminiService';
+import { errText } from '../ui';
 import Markdown from 'react-markdown';
 
 export default function Chatbot() {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant', content: string }[]>([
-    { role: 'assistant', content: 'Hello! I am the Office AIsistant. How can I help you today?' }
+    { role: 'assistant', content: 'नमस्ते। मैं कार्यालय सहायक हूँ। उत्तरों की पुष्टि मूल नियम/आदेश से अवश्य करें।\n\n(Hello. Confirm any rule or order I mention against its original.)' }
   ]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -21,7 +22,7 @@ export default function Chatbot() {
   }, [messages]);
 
   const handleSend = async () => {
-    if (!input.trim()) return;
+    if (!input.trim() || isLoading) return;
 
     const userMessage = input.trim();
     setInput('');
@@ -36,7 +37,7 @@ export default function Chatbot() {
       setMessages(prev => [...prev, { role: 'assistant', content: response }]);
     } catch (error) {
       console.error("Chat error:", error);
-      setMessages(prev => [...prev, { role: 'assistant', content: 'Sorry, I encountered an error. Please try again later.' }]);
+      setMessages(prev => [...prev, { role: 'assistant', content: errText(error) }]);
     } finally {
       setIsLoading(false);
     }
@@ -48,7 +49,7 @@ export default function Chatbot() {
       {!isOpen && (
         <button
           onClick={() => setIsOpen(true)}
-          className="fixed bottom-6 right-6 bg-blue-600 hover:bg-blue-700 text-white p-4 rounded-full shadow-lg transition-transform hover:scale-105 z-50"
+          aria-label="AI सहायक खोलें (Open AI assistant)" className="fixed bottom-6 right-6 bg-blue-600 hover:bg-blue-700 text-white p-4 rounded-full shadow-lg transition-transform hover:scale-105 z-50"
         >
           <MessageSquare className="w-6 h-6" />
         </button>
@@ -56,14 +57,14 @@ export default function Chatbot() {
 
       {/* Chat Window */}
       {isOpen && (
-        <div className="fixed bottom-6 right-6 w-96 h-[500px] bg-white rounded-2xl shadow-2xl flex flex-col z-50 overflow-hidden border border-gray-200">
+        <div className="fixed bottom-6 right-6 w-96 max-w-[calc(100vw-2rem)] h-[500px] max-h-[80vh] bg-white rounded-2xl shadow-2xl flex flex-col z-50 overflow-hidden border border-gray-200">
           {/* Header */}
           <div className="bg-blue-600 p-4 text-white flex justify-between items-center">
             <div className="flex items-center space-x-2">
               <MessageSquare className="w-5 h-5" />
               <h3 className="font-semibold">AI Assistant</h3>
             </div>
-            <button onClick={() => setIsOpen(false)} className="text-blue-100 hover:text-white">
+            <button aria-label="Close" onClick={() => setIsOpen(false)} className="text-blue-100 hover:text-white">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -105,11 +106,12 @@ export default function Chatbot() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-                placeholder="Ask me anything..."
+                aria-label="Message" placeholder="प्रश्न लिखें (Ask a question)"
                 className="flex-1 px-4 py-2 border border-gray-300 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               <button
                 onClick={handleSend}
+                aria-label="Send"
                 disabled={!input.trim() || isLoading}
                 className="bg-blue-600 text-white p-2 rounded-full hover:bg-blue-700 disabled:opacity-50 transition-colors"
               >

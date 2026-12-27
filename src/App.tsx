@@ -1,25 +1,38 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { FileText, Clock, BarChart3, Settings as SettingsIcon, Bell, Brain, PenTool, BookOpen } from 'lucide-react';
-import CreateFile from './components/CreateFile';
+import React, { lazy, Suspense, useState, useEffect, useRef } from 'react';
+import { FileText, Clock, BarChart3, Settings as SettingsIcon, Bell, Library, PenTool, BookOpen, Sparkles } from 'lucide-react';
 import FileTracker from './components/FileTracker';
 import Analytics from './components/Analytics';
 import Settings from './components/Settings';
-import Chatbot from './components/Chatbot';
+
 import GovtDraftingSkills from './components/GovtDraftingSkills';
 import { SavedFile, UserProfile } from './types';
+import { useStored } from './lib/store';
+import { Toaster } from './ui';
+import { health as getHealth, type Health } from './services/geminiService';
+import { fromGenerated, fromTemplate } from './studio/convert';
+import { TEMPLATES } from './studio/templates';
+import { DEFAULT_PADS, DEFAULT_SIGNATORIES } from './studio/Setup';
+import type { LetterDraft, LetterPad, Signatory } from './studio/model';
+import Studio from './studio/Studio';
+
+const CreateFile = lazy(() => import('./components/CreateFile'));
+const Chatbot = lazy(() => import('./components/Chatbot'));
+const Registers = lazy(() => import('./studio/Registers'));
+const DEFAULT_USER: UserProfile = { name: 'लिपिक (Clerk)', office: '', role: '' };
+const NO_FILES: SavedFile[] = [];
+type Tab = 'studio' | 'create' | 'registers' | 'skills' | 'tracker' | 'analytics' | 'settings';
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<UserProfile>(() => {
-    const saved = localStorage.getItem('current_user');
-    return saved ? JSON.parse(saved) : { name: 'Clerk', office: 'District Office', role: 'Data Entry Operator' };
-  });
-
-  const [savedFiles, setSavedFiles] = useState<SavedFile[]>(() => {
-    const saved = localStorage.getItem('saved_files');
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  const [activeTab, setActiveTab] = useState<'create' | 'skills' | 'tracker' | 'analytics' | 'settings'>('create');
+  const [currentUser, setCurrentUser] = useStored<UserProfile>('current_user', DEFAULT_USER);
+  const [savedFiles, setSavedFiles] = useStored<SavedFile[]>('saved_files', NO_FILES);
+  const [pads] = useStored<LetterPad[]>('pads', DEFAULT_PADS);
+  const [sgs] = useStored<Signatory[]>('signatories', DEFAULT_SIGNATORIES);
+  const [activeTab, setActiveTab] = useState<Tab>('studio');
+  const [incoming, setIncoming] = useState<LetterDraft | null>(null);
+  const [desk, setDesk] = useState('all');
+  const [health, setHealth] = useState<Health>({ ai: false, codeRequired: false, server: false });
+  useEffect(() => { void getHealth().then(setHealth); }, []);
+  const openStudio = (d: LetterDraft) => { setIncoming(d); setActiveTab('studio'); };
   const [showNotifications, setShowNotifications] = useState(false);
   const notificationRef = useRef<HTMLDivElement>(null);
 
@@ -34,16 +47,8 @@ export default function App() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  useEffect(() => {
-    localStorage.setItem('current_user', JSON.stringify(currentUser));
-  }, [currentUser]);
-
-  useEffect(() => {
-    localStorage.setItem('saved_files', JSON.stringify(savedFiles));
-  }, [savedFiles]);
-
   const handleSaveFile = (file: SavedFile) => {
-    setSavedFiles(prev => [...prev, file]);
+    setSavedFiles(prev => [...prev.filter(f => f.id !== file.id), file]);
   };
 
   const handleUpdateStatus = (id: number, status: 'draft' | 'pending' | 'completed') => {
@@ -60,38 +65,29 @@ export default function App() {
 
   const pendingCount = savedFiles.filter(f => f.status === 'pending').length;
   const notifications = savedFiles.filter(f => f.status === 'pending');
-  const totalTimeSaved = savedFiles.reduce((acc, file) => acc + (parseInt(file.estimatedSavings) || 45), 0);
 
   return (
     <div className="min-h-screen bg-gray-50 font-sans text-gray-900">
       {/* Header */}
       <header className="bg-white shadow-sm border-b border-gray-200 sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 py-4">
+        <div className="max-w-[1500px] mx-auto px-4 py-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center space-x-3">
               <div className="w-10 h-10 bg-blue-600 rounded-lg flex items-center justify-center shadow-sm relative overflow-hidden">
-                <Brain className="w-6 h-6 text-white absolute -left-1 -top-1 opacity-80" />
-                <PenTool className="w-5 h-5 text-white absolute bottom-1.5 right-1.5" />
+                <PenTool className="w-5 h-5 text-white" />
               </div>
               <div>
-                <h1 className="text-xl font-bold text-gray-900 tracking-tight">DEO/DPO Office AI Operating System</h1>
-                <p className="text-sm text-gray-500">{currentUser.name} • {currentUser.office}</p>
+                <h1 className="text-xl font-bold text-gray-900 tracking-tight">कार्यालय सहायक (Office AIsistant)</h1>
+                <p className="text-sm text-gray-500">{[currentUser.name, currentUser.office].filter(Boolean).join(' • ')}</p>
               </div>
             </div>
             
             <div className="flex items-center space-x-4">
-              <div className="hidden md:flex items-center space-x-2 bg-green-50 px-3 py-1.5 rounded-full border border-green-200">
-                <Clock className="w-4 h-4 text-green-600" />
-                <span className="text-sm font-medium text-green-800">
-                  {Math.floor(totalTimeSaved / 60)}h {totalTimeSaved % 60}m saved
-                </span>
-              </div>
-
               {/* Notifications */}
               <div className="relative" ref={notificationRef}>
                 <button 
                   onClick={() => setShowNotifications(!showNotifications)} 
-                  className="relative p-2 text-gray-500 hover:bg-gray-100 rounded-full transition-colors"
+                  aria-label="लंबित फ़ाइलें (Pending files)" className="relative p-2 text-gray-500 hover:bg-gray-100 rounded-full transition-colors"
                 >
                   <Bell className="w-6 h-6" />
                   {notifications.length > 0 && (
@@ -140,18 +136,21 @@ export default function App() {
 
       {/* Navigation Tabs */}
       <div className="bg-white border-b border-gray-200 sticky top-[73px] z-30 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4">
+        <div className="max-w-[1500px] mx-auto px-4">
           <div className="flex space-x-1 overflow-x-auto hide-scrollbar">
             {[
-              { id: 'create', label: 'Create File', icon: FileText },
-              { id: 'skills', label: 'Drafting Skills & MOP', icon: BookOpen },
-              { id: 'tracker', label: 'File Tracker', icon: Clock, badge: pendingCount },
-              { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-              { id: 'settings', label: 'Settings', icon: SettingsIcon }
+              { id: 'studio', label: 'पत्र स्टूडियो (Letter Studio)', icon: FileText },
+              { id: 'create', label: 'AI मसौदा (AI Draft)', icon: Sparkles },
+              { id: 'registers', label: 'पंजी व सूची (Registers)', icon: Library },
+              { id: 'skills', label: 'लेखन मार्गदर्शिका (Guide)', icon: BookOpen },
+              { id: 'tracker', label: 'AI फ़ाइलें (Tracker)', icon: Clock, badge: pendingCount },
+              { id: 'analytics', label: 'आँकड़े (Analytics)', icon: BarChart3 },
+              { id: 'settings', label: 'सेटिंग्स (Settings)', icon: SettingsIcon }
             ].map(tab => (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id as any)}
+                aria-current={activeTab === tab.id ? 'page' : undefined}
+                onClick={() => setActiveTab(tab.id as Tab)}
                 className={`flex items-center space-x-2 px-5 py-3.5 font-medium text-sm transition-all relative whitespace-nowrap ${
                   activeTab === tab.id
                     ? 'text-blue-600 border-b-2 border-blue-600 bg-blue-50/50'
@@ -172,22 +171,31 @@ export default function App() {
       </div>
 
       {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 py-8">
+      <main className="max-w-[1500px] mx-auto px-4 py-6">
+        <Suspense fallback={<p role="status" className="text-sm text-gray-600">खुल रहा है… (Loading…)</p>}>
+        {activeTab === 'studio' && (
+          <Studio incoming={incoming} onTaken={() => setIncoming(null)} userName={currentUser.name} aiReady={health.ai} />
+        )}
+        {activeTab === 'registers' && (
+          <Registers userName={currentUser.name} onOpen={openStudio} />
+        )}
         {activeTab === 'create' && (
-          <CreateFile currentUser={currentUser} onSave={handleSaveFile} savedFiles={savedFiles} />
+          <CreateFile currentUser={currentUser} onSave={handleSaveFile} savedFiles={savedFiles} onOpenStudio={openStudio} aiReady={health.ai} initialDesk={desk} />
         )}
         {activeTab === 'skills' && (
-          <GovtDraftingSkills onSelectTemplate={() => setActiveTab('create')} />
+          <GovtDraftingSkills onSelectTemplate={(deskId, natureId) => {
+            const id = ({ note_sheet: 'note_proposal', official_letter: 'info_request', office_order: 'office_order', show_cause_notice: 'show_cause', rti_reply: 'rti_reply' } as Record<string, string>)[natureId];
+            const tpl = TEMPLATES.find(t => t.id === id);
+            if (tpl) openStudio(fromTemplate(tpl, pads[0], sgs[0]));
+            else { setDesk(deskId); setActiveTab('create'); }
+          }} />
         )}
         {activeTab === 'tracker' && (
           <FileTracker 
             savedFiles={savedFiles} 
             onUpdateStatus={handleUpdateStatus} 
             onDelete={handleDeleteFile}
-            onView={(file) => {
-              // In a real app, this might open a modal or navigate to a detail view
-              alert(`Viewing file: ${file.fileNumber}\nSubject: ${file.subject}`);
-            }}
+            onView={file => openStudio(fromGenerated(file, pads[0], sgs[0]))}
           />
         )}
         {activeTab === 'analytics' && (
@@ -199,12 +207,15 @@ export default function App() {
             onUpdateUser={setCurrentUser} 
             savedFiles={savedFiles}
             onClearData={handleClearData}
+            health={health}
           />
         )}
+        </Suspense>
       </main>
 
       {/* Global Chatbot */}
-      <Chatbot />
+      {health.ai && <Suspense fallback={null}><Chatbot /></Suspense>}
+      <Toaster />
     </div>
   );
 }

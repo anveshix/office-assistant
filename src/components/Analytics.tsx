@@ -1,141 +1,38 @@
 import React from 'react';
-import { FileText, Clock, AlertCircle, CheckCircle } from 'lucide-react';
 import { SavedFile } from '../types';
+import { useStored } from '../lib/store';
+import { todayISO } from '../lib/hindi';
+import { NONE, type DispatchEntry, type ReceiptEntry } from '../studio/register';
 
-interface AnalyticsProps {
-  savedFiles: SavedFile[];
-}
-
-export default function Analytics({ savedFiles }: AnalyticsProps) {
-  const getAnalytics = () => {
-    const total = savedFiles.length;
-    const byStatus = {
-      draft: savedFiles.filter(f => f.status === 'draft').length,
-      pending: savedFiles.filter(f => f.status === 'pending').length,
-      completed: savedFiles.filter(f => f.status === 'completed').length,
-      urgent: savedFiles.filter(f => f.priority === 'urgent').length
-    };
-    
-    const totalTimeSaved = savedFiles.reduce((acc, file) => {
-      const minutes = parseInt(file.estimatedSavings) || 45;
-      return acc + minutes;
-    }, 0);
-    
-    const byDepartment: Record<string, number> = {};
-    savedFiles.forEach(file => {
-      byDepartment[file.department] = (byDepartment[file.department] || 0) + 1;
-    });
-
-    return { total, byStatus, totalTimeSaved, byDepartment };
-  };
-
-  const analytics = getAnalytics();
-
+/** Counts taken from the registers. No estimated or assumed "time saved" figures. */
+export default function Analytics({ savedFiles }: { savedFiles: SavedFile[] }) {
+  const [dispatch] = useStored<DispatchEntry[]>('dispatch', NONE);
+  const [receipts] = useStored<ReceiptEntry[]>('receipts', NONE);
+  const today = todayISO();
+  const sent = dispatch.filter(e => !e.cancelled), got = receipts.filter(e => !e.cancelled);
+  const open = got.filter(e => !e.disposedOn);
+  const late = open.filter(e => e.dueOn && e.dueOn < today);
+  const done = got.filter(e => e.disposedOn);
+  const days = done.map(e => Math.max(0, (Date.parse(e.disposedOn) - Date.parse(e.receivedOn)) / 86_400_000));
+  const avg = days.length ? (days.reduce((a, b) => a + b, 0) / days.length).toFixed(1) : '—';
+  const months = Array.from({ length: 6 }, (_, i) => { const d = new Date(+today.slice(0, 4), +today.slice(5, 7) - 1 - i, 1); return todayISO(d).slice(0, 7); }).reverse();
+  const top = (xs: string[]) => Object.entries(xs.filter(Boolean).reduce<Record<string, number>>((m, x) => ({ ...m, [x]: (m[x] ?? 0) + 1 }), {})).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const stat = (n: number | string, l: string, bad = false) => <div className="bg-white rounded-xl border border-gray-200 p-5"><div className={`text-3xl font-bold tabular-nums ${bad ? 'text-red-700' : 'text-gray-900'}`}>{n}</div><div className="text-sm text-gray-700 mt-1">{l}</div></div>;
+  const table = (title: string, head: string[], rows: (string | number)[][]) => (
+    <section className="bg-white rounded-xl border border-gray-200 p-5"><h2 className="font-bold mb-3">{title}</h2>
+      {rows.length ? <table className="w-full text-sm"><thead><tr className="text-left text-xs text-gray-600">{head.map(h => <th key={h} className="py-1 pr-3">{h}</th>)}</tr></thead>
+        <tbody className="divide-y divide-gray-200">{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className="py-1.5 pr-3 tabular-nums">{c}</td>)}</tr>)}</tbody></table> : <p className="text-sm text-gray-600">अभी डेटा नहीं है (no data yet).</p>}
+    </section>);
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-      {/* Stats Cards */}
-      <div className="bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl shadow-sm p-6 text-white">
-        <div className="flex items-center justify-between mb-2">
-          <FileText className="w-8 h-8 opacity-80" />
-          <span className="text-3xl font-bold">{analytics.total}</span>
-        </div>
-        <h3 className="text-lg font-semibold">Total Files</h3>
-        <p className="text-blue-100 text-sm">All time generated</p>
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+        {stat(sent.length, 'निर्गत पत्र (Letters issued)')}{stat(got.length, 'प्राप्त पत्र (Letters received)')}{stat(open.length, 'लंबित (Pending)')}{stat(late.length, 'देय तिथि पार (Overdue)', late.length > 0)}{stat(avg, 'औसत निष्पादन दिन (Average days to dispose)')}
       </div>
-      
-      <div className="bg-gradient-to-br from-green-500 to-green-600 rounded-xl shadow-sm p-6 text-white">
-        <div className="flex items-center justify-between mb-2">
-          <Clock className="w-8 h-8 opacity-80" />
-          <span className="text-3xl font-bold">{Math.floor(analytics.totalTimeSaved / 60)}h</span>
-        </div>
-        <h3 className="text-lg font-semibold">Time Saved</h3>
-        <p className="text-green-100 text-sm">{analytics.totalTimeSaved} minutes total</p>
-      </div>
-      
-      <div className="bg-gradient-to-br from-yellow-500 to-yellow-600 rounded-xl shadow-sm p-6 text-white">
-        <div className="flex items-center justify-between mb-2">
-          <AlertCircle className="w-8 h-8 opacity-80" />
-          <span className="text-3xl font-bold">{analytics.byStatus.pending}</span>
-        </div>
-        <h3 className="text-lg font-semibold">Pending</h3>
-        <p className="text-yellow-100 text-sm">Awaiting approval</p>
-      </div>
-      
-      <div className="bg-gradient-to-br from-purple-500 to-purple-600 rounded-xl shadow-sm p-6 text-white">
-        <div className="flex items-center justify-between mb-2">
-          <CheckCircle className="w-8 h-8 opacity-80" />
-          <span className="text-3xl font-bold">{analytics.byStatus.completed}</span>
-        </div>
-        <h3 className="text-lg font-semibold">Completed</h3>
-        <p className="text-purple-100 text-sm">Successfully processed</p>
-      </div>
-
-      {/* Department Breakdown */}
-      <div className="md:col-span-2 lg:col-span-4 bg-white rounded-xl shadow-sm p-6 border border-gray-200">
-        <h3 className="text-lg font-semibold text-gray-800 mb-4">Files by Department</h3>
-        <div className="space-y-3">
-          {Object.entries(analytics.byDepartment).map(([dept, count]) => (
-            <div key={dept} className="flex items-center justify-between">
-              <span className="text-gray-700 font-medium">{dept}</span>
-              <div className="flex items-center space-x-3">
-                <div className="w-48 bg-gray-200 rounded-full h-3">
-                  <div
-                    className="bg-blue-600 h-3 rounded-full transition-all"
-                    style={{ width: `${(count / Math.max(analytics.total, 1)) * 100}%` }}
-                  ></div>
-                </div>
-                <span className="text-gray-600 font-semibold w-12 text-right">{count}</span>
-              </div>
-            </div>
-          ))}
-          {Object.keys(analytics.byDepartment).length === 0 && (
-            <p className="text-gray-500 text-sm">No data available yet.</p>
-          )}
-        </div>
-      </div>
-
-      {/* Status Breakdown */}
-      <div className="md:col-span-2 bg-white rounded-xl shadow-sm p-6 border border-gray-200">
-        <h3 className="text-lg font-semibold text-gray-800 mb-4">Status Overview</h3>
-        <div className="space-y-4">
-          {Object.entries(analytics.byStatus).map(([status, count]) => (
-            <div key={status} className="flex items-center justify-between">
-              <div className="flex items-center space-x-3">
-                <div className={`w-3 h-3 rounded-full ${
-                  status === 'completed' ? 'bg-green-500' :
-                  status === 'pending' ? 'bg-yellow-500' :
-                  status === 'urgent' ? 'bg-red-500' :
-                  'bg-gray-500'
-                }`}></div>
-                <span className="text-gray-700 font-medium capitalize">{status}</span>
-              </div>
-              <span className="text-gray-800 font-bold text-xl">{count}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Productivity Stats */}
-      <div className="md:col-span-2 bg-gradient-to-br from-orange-500 to-red-500 rounded-xl shadow-sm p-6 text-white">
-        <h3 className="text-lg font-semibold mb-4">Productivity Impact</h3>
-        <div className="space-y-3">
-          <div className="flex items-center justify-between border-b border-orange-300 pb-2">
-            <span>Avg. time per file (manual)</span>
-            <span className="font-bold">60 min</span>
-          </div>
-          <div className="flex items-center justify-between border-b border-orange-300 pb-2">
-            <span>Avg. time with AI</span>
-            <span className="font-bold">5 min</span>
-          </div>
-          <div className="flex items-center justify-between border-b border-orange-300 pb-2">
-            <span>Efficiency gain</span>
-            <span className="font-bold">92%</span>
-          </div>
-          <div className="flex items-center justify-between pt-2">
-            <span>Files that would take</span>
-            <span className="font-bold">{analytics.total * 60} min manually</span>
-          </div>
-        </div>
+      <div className="grid lg:grid-cols-2 gap-6">
+        {table('पिछले 6 माह (Last 6 months)', ['माह (Month)', 'निर्गत (Issued)', 'प्राप्त (Received)', 'निष्पादित (Disposed)'], months.map(m => [`${m.slice(5)}/${m.slice(0, 4)}`, sent.filter(e => e.date.startsWith(m)).length, got.filter(e => e.receivedOn.startsWith(m)).length, done.filter(e => e.disposedOn.startsWith(m)).length]))}
+        {table('किसके पास लंबित (Pending by desk)', ['अंकित (Marked to)', 'संख्या (Count)'], top(open.map(e => e.markedTo || 'अंकित नहीं (not marked)')))}
+        {table('AI फ़ाइलें — विभागवार (AI files by department)', ['विभाग (Department)', 'संख्या (Count)'], top(savedFiles.map(f => f.department)))}
+        {table('AI फ़ाइलें — स्थिति (AI files by status)', ['स्थिति (Status)', 'संख्या (Count)'], top(savedFiles.map(f => f.status)))}
       </div>
     </div>
   );

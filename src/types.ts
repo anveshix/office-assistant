@@ -33,6 +33,8 @@ export interface AssociatedLetter {
   copyTo: string[];
 }
 
+export type DocumentParts = Partial<Record<'title' | 'recipient' | 'subject' | 'reference' | 'enclosures' | 'copyTo', string>>;
+
 export interface GeneratedNoteSheet {
   fileNumber: string;
   date: string;
@@ -46,6 +48,10 @@ export interface GeneratedNoteSheet {
     hindi: string;
     english: string;
   };
+  /** Printed parts around the body. Absent on files saved before Letter Studio. */
+  parts?: Record<'hi' | 'en', DocumentParts>;
+  /** Pages actually returned by search grounding. */
+  policySources?: { title: string; uri: string }[];
   associatedLetters?: AssociatedLetter[];
   routing: string[];
   timeline: string;

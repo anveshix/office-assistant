@@ -1,0 +1,62 @@
+/* A4 sheet. Every size is mm/pt so screen, print and PDF match. */
+.a4{position:relative;width:210mm;height:297mm;background:#fff;color:#000;overflow:hidden;flex:none;font-variant-numeric:lining-nums}
+.a4 .content{position:absolute}
+.sheet{font-size:var(--fs);line-height:var(--lh);overflow-wrap:break-word;text-rendering:optimizeLegibility}
+.sheet *{box-sizing:border-box}
+.sheet .b{padding-bottom:var(--gap);display:flow-root}
+.sheet .row{display:flex;justify-content:space-between;gap:6mm}
+.sheet .title{text-align:center;font-weight:700;font-size:1.15em;text-decoration:underline;text-underline-offset:.25em}
+.sheet .addr .in{padding-left:var(--ind)}
+.sheet .subj{display:flex;font-weight:700}
+.sheet .subj>span:first-child{flex:none}
+.sheet .para{text-indent:var(--ind);text-align:var(--al)}
+.sheet .para.flush,.sheet .para:has(.num){text-indent:0}
+.sheet .num{display:inline-block;min-width:var(--ind);text-indent:0}
+.sheet table{width:100%;border-collapse:collapse;table-layout:fixed;line-height:1.35}
+.sheet th,.sheet td{border:.25mm solid #000;padding:.8mm 1.5mm;vertical-align:top;text-align:left}
+.sheet th{font-weight:700}
+.sheet .item{line-height:1.4;margin-bottom:calc(-1 * var(--gap) + 1mm)}
+.sheet .item .lab{font-weight:700}
+.sheet .it{display:flex}.sheet .it>span:first-child{flex:none;width:9mm}
+.sheet .hr{border-top:.3mm solid #000;margin-top:2mm}
+.sheet .sign{display:flex;justify-content:flex-end;line-height:1.35}
+.sheet .sign>div{width:80mm;max-width:100%;text-align:center}
+.sheet .ink{position:relative;height:16mm}
+.sheet .ink img{position:absolute;object-fit:contain;mix-blend-mode:multiply}
+.sheet .ink .sig{height:14mm;max-width:50mm;left:50%;top:1mm;transform:translateX(-50%)}
+.sheet .ink .seal{height:24mm;max-width:28mm;right:2mm;top:-2mm;opacity:.85}
+.sheet .lh{border-bottom-style:solid;border-bottom-width:0;padding-bottom:2mm;line-height:1.3}
+.sheet .lh-rule-single{border-bottom-width:.35mm}.sheet .lh-rule-thick{border-bottom-width:1mm}
+.sheet .lh-rule-double{border-bottom-style:double;border-bottom-width:1.1mm}
+.sheet .lh-logos{display:flex;justify-content:center;gap:8mm;margin-bottom:1mm}
+.sheet .lh img{display:block;object-fit:contain}
+.sheet .lh-c,.sheet .lh-t{text-align:center}.sheet .lh-t{flex:1}
+.sheet .lh-left{display:flex;align-items:center;gap:4mm}
+.sheet .lh-gov{font-size:12pt;font-weight:700}.sheet .lh-office{font-size:17pt;font-weight:700}
+.sheet .lh-sub{font-size:12pt}.sheet .lh-addr{font-size:10.5pt}.sheet .lh-contact{font-size:9pt;text-align:center;margin-top:.5mm}
+.sheet .lh-split{display:grid;grid-template-columns:1fr auto 1fr;gap:4mm;align-items:center}
+.sheet .lh-split>div:last-child{text-align:right}
+.sheet .lh-split .lh-gov{font-size:10.5pt}.sheet .lh-split .lh-office{font-size:13pt}.sheet .lh-split .lh-sub,.sheet .lh-split .lh-addr{font-size:9pt}
+.a4 .tag{position:absolute;left:0;right:0;text-align:center;font-weight:700;font-size:11pt;line-height:1}
+.a4 .foot{position:absolute;left:0;right:0;bottom:6mm;padding:0 24mm;text-align:center;font-size:8pt;line-height:1.35}
+.a4 .code{position:absolute;left:6mm;bottom:5mm;font-size:5.5pt;line-height:1.2;text-align:center}
+.a4 .code img{width:14mm;height:14mm;display:block;margin:auto}
+.a4 .wm{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;font-size:64pt;font-weight:700;color:#000;opacity:.07;transform:rotate(-35deg);white-space:nowrap}
+.a4.guides .content{outline:.2mm dashed #93c5fd}
+#print-root{display:none}
+@page{size:A4 portrait;margin:0}
+@page register{size:A4 landscape;margin:12mm}
+@media print{
+  html,body{background:#fff!important;margin:0!important}
+  body>*:not(#print-root){display:none!important}
+  #print-root{display:block}
+  #print-root .a4{break-after:page;break-inside:avoid;outline:0}
+  #print-root .a4:last-child{break-after:auto}
+  #print-root .a4 .content{outline:0}
+  #print-root .reg{page:register}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+.reg{font:9pt/1.35 Tinos,'Noto Serif Devanagari',serif;color:#000}
+.reg h1{font-size:13pt;font-weight:700;text-align:center;margin-bottom:3mm}
+.reg table{width:100%;border-collapse:collapse}.reg th,.reg td{border:.2mm solid #000;padding:1mm 1.4mm;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.reg thead{display:table-header-group}.reg tr{break-inside:avoid}

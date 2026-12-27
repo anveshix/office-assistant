@@ -1,17 +1,16 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import { Upload, FileText, CheckCircle, Loader } from 'lucide-react';
 import { analyzeDocumentFormat } from '../services/geminiService';
 import { LearnedFormat } from '../types';
+import { useStored } from '../lib/store';
+import { errText, toast } from '../ui';
+
+const NONE: LearnedFormat[] = [];
 
 export default function TemplateManager() {
-  const [learnedFormats, setLearnedFormats] = useState<LearnedFormat[]>([]);
+  const [learnedFormats, setLearnedFormats] = useStored<LearnedFormat[]>('learned_formats', NONE);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const saved = localStorage.getItem('learned_formats');
-    if (saved) setLearnedFormats(JSON.parse(saved));
-  }, []);
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -31,13 +30,10 @@ export default function TemplateManager() {
           createdAt: new Date().toISOString()
         };
 
-        const updated = [...learnedFormats, newFormat];
-        setLearnedFormats(updated);
-        localStorage.setItem('learned_formats', JSON.stringify(updated));
-        alert('✅ Format learned successfully!');
+        setLearnedFormats(p => [...p, newFormat]);
+        toast('प्रारूप सीख लिया गया (format learned)');
       } catch (error) {
-        console.error(error);
-        alert('❌ Failed to analyze format.');
+        toast(errText(error), true);
       } finally {
         setIsAnalyzing(false);
       }
@@ -47,7 +43,7 @@ export default function TemplateManager() {
 
   return (
     <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-200">
-      <h2 className="text-xl font-semibold text-gray-800 mb-6">Format Learning Engine</h2>
+      <h2 className="text-xl font-semibold text-gray-800 mb-6">नमूने से प्रारूप सीखें (Learn a format from a sample)</h2>
       
       <button
         onClick={() => fileInputRef.current?.click()}
@@ -55,10 +51,10 @@ export default function TemplateManager() {
         className="w-full border-2 border-dashed border-gray-300 rounded-lg p-8 hover:border-blue-500 transition-all flex flex-col items-center justify-center text-gray-500 hover:text-blue-600 mb-6"
       >
         {isAnalyzing ? <Loader className="w-10 h-10 animate-spin mb-3" /> : <Upload className="w-10 h-10 mb-3" />}
-        <p className="font-medium text-lg">{isAnalyzing ? 'Analyzing Format...' : 'Upload Sample Document'}</p>
-        <p className="text-sm mt-1">Image or PDF (as image)</p>
+        <p className="font-medium text-lg">{isAnalyzing ? 'Analyzing Format...' : 'नमूना पत्र चुनें (Choose a sample letter)'}</p>
+        <p className="text-sm mt-1">JPG, PNG, WebP. चित्र Google Gemini को भेजा जाएगा (the image is sent to Google Gemini)</p>
       </button>
-      <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
+      <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={handleFileUpload} className="hidden" />
 
       <div className="space-y-4">
         <h3 className="font-semibold text-gray-700">Learned Templates</h3>
@@ -75,7 +71,6 @@ export default function TemplateManager() {
             <button onClick={() => {
               const filtered = learnedFormats.filter(f => f.id !== fmt.id);
               setLearnedFormats(filtered);
-              localStorage.setItem('learned_formats', JSON.stringify(filtered));
             }} className="text-red-500 text-sm hover:underline">Delete</button>
           </div>
         ))}
