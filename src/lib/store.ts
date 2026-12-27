@@ -11,6 +11,15 @@ let db: IDBDatabase | null = null;
 let channel: BroadcastChannel | null = null;
 let onError: (msg: string) => void = m => console.error(m);
 
+/** Office mode: these keys come from the server, so the browser's own copies are neither shown nor changed. */
+export const SHARED = ['letters', 'dispatch', 'receipts', 'files', 'pads', 'signatories', 'audit'];
+let remote: ((key: string, prev: any, next: any) => void) | null = null;
+const isRemote = (k: string) => !!remote && SHARED.includes(k);
+export function goRemote(onWrite: NonNullable<typeof remote>) { remote = onWrite; SHARED.forEach(k => cache.delete(k)); notify(); }
+export function putCache(vals: Record<string, unknown>) { Object.entries(vals).forEach(([k, v]) => cache.set(k, v)); notify(); }
+/** What this browser itself holds, for a one-time move to the office server. */
+export const localValue = <T,>(key: string): Promise<T | undefined> => tx('readonly', s => s.get(key));
+
 const LEGACY = ['current_user', 'saved_files', 'learned_formats', 'ai_global_feedback', 'file_draft'];
 export const setStoreErrorHandler = (f: (msg: string) => void) => { onError = f; };
 const notify = () => listeners.forEach(l => l());
@@ -52,6 +61,7 @@ export async function initStore() {
   if (typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel(DB);
     channel.onmessage = async e => {
+      if (isRemote(e.data)) return;
       cache.set(e.data, await tx('readonly', s => s.get(e.data)));
       notify();
     };
@@ -61,8 +71,10 @@ export async function initStore() {
 export const getItem = <T,>(key: string, fallback: T): T => (cache.has(key) ? (cache.get(key) as T) : fallback);
 
 export function setItem<T>(key: string, value: T): void {
+  const prev = cache.get(key);
   cache.set(key, value);
   notify();
+  if (isRemote(key)) return remote!(key, prev, value);
   tx('readwrite', s => s.put(value, key))
     .then(() => channel?.postMessage(key))
     .catch(e => onError(`Not saved — storage error (सहेजा नहीं गया): ${e?.message ?? e}`));
@@ -75,6 +87,7 @@ export function setItem<T>(key: string, value: T): void {
 export function transact<R>(keys: string[], fn: (vals: Record<string, any>) => { puts: Record<string, unknown>; result: R }): Promise<R> {
   return new Promise((res, rej) => {
     if (!db) return rej(new Error('Storage unavailable'));
+    if (keys.some(isRemote)) return rej(new Error('Shared data changes only through the server'));
     const t = db.transaction('kv', 'readwrite');
     const s = t.objectStore('kv');
     const vals: Record<string, any> = {};

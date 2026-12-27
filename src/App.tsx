@@ -14,6 +14,7 @@ import { TEMPLATES } from './studio/templates';
 import { DEFAULT_PADS, DEFAULT_SIGNATORIES } from './studio/Setup';
 import type { LetterDraft, LetterPad, Signatory } from './studio/model';
 import Studio from './studio/Studio';
+import { useOffice } from './studio/office';
 
 const CreateFile = lazy(() => import('./components/CreateFile'));
 const Chatbot = lazy(() => import('./components/Chatbot'));
@@ -23,7 +24,9 @@ const NO_FILES: SavedFile[] = [];
 type Tab = 'studio' | 'create' | 'registers' | 'skills' | 'tracker' | 'analytics' | 'settings';
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useStored<UserProfile>('current_user', DEFAULT_USER);
+  const [profile, setCurrentUser] = useStored<UserProfile>('current_user', DEFAULT_USER);
+  const office = useOffice();
+  const currentUser = office.user ? { ...profile, name: office.user.name } : profile;
   const [savedFiles, setSavedFiles] = useStored<SavedFile[]>('saved_files', NO_FILES);
   const [pads] = useStored<LetterPad[]>('pads', DEFAULT_PADS);
   const [sgs] = useStored<Signatory[]>('signatories', DEFAULT_SIGNATORIES);

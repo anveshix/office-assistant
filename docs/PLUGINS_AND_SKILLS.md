@@ -19,4 +19,3 @@ Do not give any AI tool classified papers, or personal data your office has not 
 
 - **DSC / eSign**: needs a licensed provider or the office's USB token software.
 - **e-Office**: needs access granted by the department.
-- **Shared register**: needs a central database and user logins, so that several computers use one number series.

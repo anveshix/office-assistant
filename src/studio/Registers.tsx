@@ -1,12 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { FileSpreadsheet, Plus, Printer, ShieldCheck } from 'lucide-react';
 import { Btn, Dialog, download, errText, Field, inputCls, toast } from '../ui';
-import { transact, useStored } from '../lib/store';
+import { useStored } from '../lib/store';
 import { newId } from '../lib/id';
 import { addDaysISO, formatDate, todayISO } from '../lib/hindi';
 import type { LetterDraft, LetterPad } from './model';
-import { addDispatch, addReceipt, appendAudit, DISPATCH_MODES, letterHash, matches, NONE, RETENTION, shortCode, toCsv, verifyAudit, type AuditEntry, type DispatchEntry, type FileEntry, type ReceiptEntry } from './register';
+import { DISPATCH_MODES, letterHash, matches, NONE, RETENTION, shortCode, toCsv, verifyAudit, type AuditEntry, type DispatchEntry, type FileEntry, type ReceiptEntry } from './register';
 import { DEFAULT_PADS } from './Setup';
+import { addDispatch, addReceipt, cancelEntry, dispose as disposeEntry, may, saveFile, useOffice } from './office';
 import { printFrom } from './Pages';
 
 type Tab = 'dispatch' | 'receipts' | 'files' | 'audit';
@@ -18,7 +19,7 @@ export default function Registers({ userName, onOpen }: { userName: string; onOp
   const [q, setQ] = useState(''); const [from, setFrom] = useState(''); const [to, setTo] = useState('');
   const [dispatch] = useStored<DispatchEntry[]>('dispatch', NONE);
   const [receipts] = useStored<ReceiptEntry[]>('receipts', NONE);
-  const [files, setFiles] = useStored<FileEntry[]>('files', NONE);
+  const [files] = useStored<FileEntry[]>('files', NONE);
   const [log] = useStored<AuditEntry[]>('audit', NONE);
   const [letters] = useStored<LetterDraft[]>('letters', NONE);
   const [pads] = useStored<LetterPad[]>('pads', DEFAULT_PADS);
@@ -26,6 +27,7 @@ export default function Registers({ userName, onOpen }: { userName: string; onOp
   const [editFile, setEditFile] = useState<FileEntry | null>(null);
   const [dispose, setDispose] = useState<ReceiptEntry | null>(null);
   const area = useRef<HTMLDivElement>(null);
+  const office = useOffice();
   const today = todayISO();
   const inRange = (d: string) => (!from || d >= from) && (!to || d <= to);
   const overdue = (r: ReceiptEntry) => !r.disposedOn && !r.cancelled && !!r.dueOn && r.dueOn < today;
@@ -34,7 +36,7 @@ export default function Registers({ userName, onOpen }: { userName: string; onOp
   const cancel = (kind: 'dispatch' | 'receipts', id: string, label: string) => {
     const why = prompt(`${label} रद्द करने का कारण (reason for cancelling):`)?.trim();
     if (!why) return;
-    transact([kind, 'audit'], v => ({ puts: { [kind]: v[kind].map((e: { id: string }) => (e.id === id ? { ...e, cancelled: why } : e)), audit: appendAudit(v.audit, userName, `CANCEL ${label}: ${why}`) }, result: 0 })).catch(e => toast(errText(e), true));
+    cancelEntry(kind, id, why, userName).catch(e => toast(errText(e), true));
   };
 
   const view = useMemo(() => {
@@ -82,7 +84,7 @@ export default function Registers({ userName, onOpen }: { userName: string; onOp
                 <td className="px-3 py-2 align-top"><div className="flex gap-1.5 justify-end">
                   {tab === 'dispatch' && letters.some(l => l.id === e.letterId) && <Btn small onClick={() => onOpen(letters.find(l => l.id === e.letterId)!)}>खोलें (Open)</Btn>}
                   {tab === 'receipts' && !e.disposedOn && !e.cancelled && <Btn small onClick={() => setDispose(e)}>निष्पादित (Dispose)</Btn>}
-                  {(tab === 'dispatch' || tab === 'receipts') && !e.cancelled && <Btn small kind="danger" onClick={() => cancel(tab, e.id, tab === 'dispatch' ? e.number : `${e.serial}/${e.period}`)}>रद्द (Cancel)</Btn>}
+                  {(tab === 'dispatch' || tab === 'receipts') && !e.cancelled && may.cancel(office) && <Btn small kind="danger" onClick={() => cancel(tab, e.id, tab === 'dispatch' ? e.number : `${e.serial}/${e.period}`)}>रद्द (Cancel)</Btn>}
                   {tab === 'files' && <><Btn small onClick={() => { setQ(e.fileNo); setTab('dispatch'); }}>{linked(e.fileNo)} पत्र (letters)</Btn><Btn small onClick={() => { setEditFile(e); setDlg('files'); }}>संपादित (Edit)</Btn></>}
                 </div></td>
               </tr>);
@@ -91,7 +93,7 @@ export default function Registers({ userName, onOpen }: { userName: string; onOp
         {!view.rows.length && <p className="p-8 text-center text-sm text-gray-600">{q || from || to ? 'इस खोज से कोई प्रविष्टि नहीं मिली (nothing matches this search).' : 'अभी कोई प्रविष्टि नहीं है (no entries yet).'}</p>}
         {view.rows.length > 500 && <p className="p-3 text-xs text-gray-600">पहली 500 दिखाई गई हैं; CSV और प्रिंट में सभी {view.rows.length} हैं (first 500 shown; CSV and print include all).</p>}
       </div>
-      <p className="text-xs text-gray-600">पंजी इसी ब्राउज़र में रहती है। नियमित बैकअप लें (सेटिंग्स)। संख्या कभी हटती नहीं, केवल रद्द होती है। (Registers live in this browser: back up regularly from Settings. Numbers are cancelled, never deleted.)</p>
+      <p className="text-xs text-gray-600">{office.on ? 'साझा पंजी, कार्यालय सर्वर पर (shared register on the office server).' : 'पंजी इसी ब्राउज़र में रहती है। नियमित बैकअप लें (registers live in this browser: back up regularly from Settings).'} संख्या कभी हटती नहीं, केवल रद्द होती है (numbers are cancelled, never deleted).</p>
 
       <div ref={area} hidden><div className="reg"><h1>{pads[0].officeHi || pads[0].officeEn}<br />{title}{from || to ? ` — ${dt(from) || '…'} से ${dt(to) || '…'}` : ''}</h1>
         <table><thead><tr>{view.head.map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{view.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table></div></div>
@@ -101,16 +103,14 @@ export default function Registers({ userName, onOpen }: { userName: string; onOp
         onSave={async v => { const { pad, enclosures, ...r } = v; const e = await addDispatch({ ...(r as any), enclosures: Number(enclosures) || 0 }, pads.find(p => p.id === pad)!, userName); toast(`पत्रांक (No.): ${e.number}`); }} />}
       {dlg === 'receipts' && <EntryForm title="आवक प्रविष्टि (Diary entry)" onClose={() => setDlg('')} init={{ receivedOn: today, letterNo: '', letterDate: '', from: '', subject: '', markedTo: '', fileNo: '', dueOn: addDaysISO(today, 7), remarks: '' }}
         fields={[['receivedOn', 'प्राप्ति तिथि (Received on)', 'date', true], ['from', 'प्रेषक (From)', 'text', true], ['letterNo', 'पत्रांक (Letter no.)', 'text'], ['letterDate', 'पत्र दिनांक (Letter date)', 'date'], ['subject', 'विषय (Subject)', 'text', true], ['markedTo', 'अंकित (Marked to)', 'text'], ['fileNo', 'संचिका सं. (File no.)', 'text'], ['dueOn', 'देय तिथि (Due date)', 'date'], ['remarks', 'अभ्युक्ति (Remarks)', 'text']]}
-        onSave={async v => { const e = await addReceipt({ ...(v as any), disposedOn: '', disposal: '' }, userName); toast(`डायरी सं. (Diary no.): ${e.serial}/${e.period}`); }} />}
+        onSave={async v => { const e = await addReceipt(v as any, userName); toast(`डायरी सं. (Diary no.): ${e.serial}/${e.period}`); }} />}
       {dlg === 'files' && <EntryForm title="संचिका (File)" onClose={() => setDlg('')} init={editFile ? (Object.fromEntries(Object.entries(editFile).map(([k, v]) => [k, String(v ?? '')])) as Record<string, string>) : { fileNo: '', title: '', section: '', head: '', subHead: '', keywords: '', openedOn: today, closedOn: '', retention: RETENTION[1], reviewYear: '', location: '', notePages: '', corrPages: '', remarks: '' }}
         fields={[['fileNo', 'संचिका सं. (File no.)', 'text', true], ['title', 'शीर्षक (Title)', 'text', true], ['section', 'शाखा (Section)', 'text'], ['head', 'मुख्य शीर्ष (Head)', 'text'], ['subHead', 'उप-शीर्ष (Sub-head)', 'text'], ['keywords', 'खोज शब्द (Index keywords)', 'text'], ['openedOn', 'खोलने की तिथि (Opened)', 'date'], ['closedOn', 'बंद करने की तिथि (Closed)', 'date'], ['retention', 'संधारण अवधि (Retention)', RETENTION.map(x => [x, x] as [string, string])], ['reviewYear', 'समीक्षा वर्ष (Review year)', 'number'], ['notePages', 'टिप्पणी पृष्ठ (Note pages)', 'text'], ['corrPages', 'पत्राचार पृष्ठ (Correspondence pages)', 'text'], ['location', 'अलमारी/रैक (Location)', 'text'], ['remarks', 'अभ्युक्ति (Remarks)', 'text']]}
         onSave={async v => {
-          if (files.some(x => x.fileNo.trim() === v.fileNo.trim() && x.id !== editFile?.id)) throw new Error('यह संचिका संख्या पहले से है (this file number already exists)');
-          const e = { ...(v as any), id: editFile?.id ?? newId(), createdAt: editFile?.createdAt ?? new Date().toISOString() } as FileEntry;
-          setFiles(p => (editFile ? p.map(x => (x.id === e.id ? e : x)) : [...p, e]));
+          await saveFile({ ...(v as any), id: editFile?.id ?? newId(), createdAt: editFile?.createdAt ?? '' }, userName);
         }} />}
       {dispose && <EntryForm title={`निष्पादन: ${dispose.serial}/${dispose.period} (Disposal)`} onClose={() => setDispose(null)} init={{ disposedOn: today, disposal: '' }} fields={[['disposedOn', 'तिथि (Date)', 'date', true], ['disposal', 'कृत कार्रवाई / पत्रांक (Action taken / letter no.)', 'text', true]]}
-        onSave={async v => { await transact(['receipts', 'audit'], s => ({ puts: { receipts: s.receipts.map((x: ReceiptEntry) => (x.id === dispose.id ? { ...x, ...v } : x)), audit: appendAudit(s.audit, userName, `DISPOSE ${dispose.serial}/${dispose.period}`) }, result: 0 })); }} />}
+        onSave={async v => { await disposeEntry(dispose.id, v.disposedOn, v.disposal, userName); }} />}
       {dlg === 'verify' && <Verify dispatch={dispatch} letters={letters} log={log} onClose={() => setDlg('')} />}
     </div>
   );
@@ -135,7 +135,7 @@ function EntryForm({ title, init, fields, onSave, onClose }: { title: string; in
 
 function Verify({ dispatch, letters, log, onClose }: { dispatch: DispatchEntry[]; letters: LetterDraft[]; log: AuditEntry[]; onClose: () => void }) {
   const [code, setCode] = useState('');
-  const bad = useMemo(() => dispatch.filter(e => { const l = letters.find(x => x.id === e.letterId); return e.letterId && (!l?.frozen || letterHash(l, l.frozen.pad, l.frozen.signatory) !== e.hash); }), [dispatch, letters]);
+  const bad = useMemo(() => dispatch.filter(e => { const l = letters.find(x => x.id === e.letterId); return e.letterId && !(e.secret && !l) && (!l?.frozen || letterHash(l, l.frozen.pad, l.frozen.signatory) !== e.hash); }), [dispatch, letters]);
   const broken = useMemo(() => verifyAudit(log), [log]);
   // The QR holds number|date|code, so a scanned string can be pasted whole.
   const c = (code.split('|').pop() ?? '').toUpperCase().replace(/[^0-9A-F]/g, '');

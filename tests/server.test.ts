@@ -18,7 +18,7 @@ const KEY = 'test-key-not-real';
 describe('server API', () => {
   it('reports state without leaking the key and sends security headers', async () => {
     const r = await (await start({ GEMINI_API_KEY: KEY }))('/health');
-    expect(await r.text()).toBe('{"ok":true,"ai":true,"codeRequired":false}');
+    expect(await r.text()).toBe('{"ok":true,"ai":true,"codeRequired":false,"office":false}');
     expect(r.headers.get('content-security-policy')).toContain("script-src 'self';");
     expect(r.headers.get('x-content-type-options')).toBe('nosniff');
     expect(r.headers.get('x-powered-by')).toBeNull();

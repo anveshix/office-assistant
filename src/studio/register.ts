@@ -1,13 +1,13 @@
 import { sha256 } from '../lib/sha256';
-import { newId } from '../lib/id';
 import { financialYear } from '../lib/hindi';
-import { transact } from '../lib/store';
 import { blockHtml, buildBlocks } from './blocks';
 import { langsOf, type LetterDraft, type LetterPad, type Signatory } from './model';
 
 export interface DispatchEntry {
   id: string; serial: number; period: string; series: string; number: string; date: string; to: string; subject: string; fileNo: string;
   mode: string; enclosures: number; letterId?: string; hash?: string; remarks: string; cancelled?: string; createdAt: string;
+  /** The letter is classified: office mode hides its subject from staff who may not open it. */
+  secret?: boolean;
 }
 export interface ReceiptEntry {
   id: string; serial: number; period: string; receivedOn: string; letterNo: string; letterDate: string; from: string; subject: string;
@@ -54,57 +54,6 @@ export function appendAudit(log: AuditEntry[] = [], who: string, what: string, a
 /** Index of the first altered entry, or -1. Detects edits; it cannot stop someone rebuilding the whole log. */
 export function verifyAudit(log: AuditEntry[]): number {
   return log.findIndex((e, i) => e.prev !== (i ? log[i - 1].hash : '') || e.hash !== sha256(`${e.prev}|${e.at}|${e.who}|${e.what}`));
-}
-
-export const audit = (who: string, what: string) =>
-  transact(['audit'], v => ({ puts: { audit: appendAudit(v.audit, who, what) }, result: undefined }));
-
-/** Allocates the number, locks the letter and writes the register in a single transaction. */
-export function issueLetter(d: LetterDraft, pad: LetterPad, sg: Signatory | undefined, who: string): Promise<LetterDraft> {
-  return transact(['dispatch', 'letters', 'audit'], v => {
-    const reg: DispatchEntry[] = v.dispatch ?? [];
-    const letters: LetterDraft[] = v.letters ?? [];
-    const stored = letters.find(l => l.id === d.id);
-    if (stored?.status === 'issued') throw new Error(`पहले ही निर्गत (already issued): ${stored.number}`);
-    if (d.status !== 'approved') throw new Error('पहले अनुमोदन करें (approve the letter first)');
-    const period = periodOf(d.date, pad.serialReset);
-    const series = seriesOf(pad);
-    const serial = nextSerial(reg, period, series);
-    const number = formatNumber(pad, serial, d.date, d.fileNo);
-    if (reg.some(e => e.number === number)) throw new Error(`पत्रांक पहले से पंजी में है (number already in register): ${number}. Add {YEAR} or {FY} to the number pattern.`);
-    const now = new Date().toISOString();
-    const frozenSg = sg && { ...sg, art: undefined };
-    const out: LetterDraft = { ...d, number, status: 'issued', issuedAt: now, updatedAt: now, frozen: { pad, signatory: frozenSg } };
-    out.hash = letterHash(out, pad, frozenSg);
-    const t = d.text[langsOf(d.mode)[0]];
-    const entry: DispatchEntry = {
-      id: newId(), serial, period, series, number, date: d.date, to: t.recipient.split('\n').filter(Boolean).join(', ') || t.copyTo.split('\n')[0] || '—', subject: t.subject || t.title, fileNo: d.fileNo,
-      mode: d.dispatchMode, enclosures: t.enclosures.split('\n').filter(x => x.trim()).length, letterId: d.id, hash: out.hash, remarks: '', createdAt: now,
-    };
-    return { puts: { dispatch: [...reg, entry], letters: [out, ...letters.filter(l => l.id !== d.id)], audit: appendAudit(v.audit, who, `ISSUE ${number} ${out.hash.slice(0, 16)}`, now) }, result: out };
-  });
-}
-
-export function addReceipt(r: Omit<ReceiptEntry, 'id' | 'serial' | 'period' | 'createdAt'>, who: string): Promise<ReceiptEntry> {
-  return transact(['receipts', 'audit'], v => {
-    const reg: ReceiptEntry[] = v.receipts ?? [];
-    const period = r.receivedOn.slice(0, 4);
-    const e = { ...r, id: newId(), period, serial: nextSerial(reg, period), createdAt: new Date().toISOString() };
-    return { puts: { receipts: [...reg, e], audit: appendAudit(v.audit, who, `RECEIPT ${e.serial}/${period}`) }, result: e };
-  });
-}
-
-export function addDispatch(r: Pick<DispatchEntry, 'date' | 'to' | 'subject' | 'fileNo' | 'mode' | 'enclosures' | 'remarks'>, pad: LetterPad, who: string): Promise<DispatchEntry> {
-  return transact(['dispatch', 'audit'], v => {
-    const reg: DispatchEntry[] = v.dispatch ?? [];
-    const period = periodOf(r.date, pad.serialReset);
-    const series = seriesOf(pad);
-    const serial = nextSerial(reg, period, series);
-    const number = formatNumber(pad, serial, r.date, r.fileNo);
-    if (reg.some(e => e.number === number)) throw new Error(`पत्रांक पहले से पंजी में है (number already in register): ${number}`);
-    const e: DispatchEntry = { ...r, id: newId(), serial, period, series, number, createdAt: new Date().toISOString() };
-    return { puts: { dispatch: [...reg, e], audit: appendAudit(v.audit, who, `DISPATCH ${number}`) }, result: e };
-  });
 }
 
 /** CSV that Excel opens as Hindi (BOM) and cannot execute as a formula. */

@@ -75,7 +75,7 @@ export default function Pages({ draft: d, pad, sg, art, guides, cancelled, onCou
               {pad.style !== 'preprinted' && pad.style !== 'none' && pad.footer && <div>{pad.footer}</div>}
               {ly.pageNumbers && pages.length > 1 && <div>{L[lang].page} {i + 1} / {pages.length}</div>}
             </div>
-            {qr && i === pages.length - 1 && <div className="code"><img alt="" src={qr} />{shortCode(d.hash!)}</div>}
+            {qr && d.hash && i === pages.length - 1 && <div className="code"><img alt="" src={qr} />{shortCode(d.hash)}</div>}
             {mark && <div className="wm">{mark}</div>}
           </div>
         );

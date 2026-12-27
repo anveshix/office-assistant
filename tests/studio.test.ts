@@ -4,7 +4,8 @@ import { TEMPLATES } from '../src/studio/templates';
 import { amountMismatches, checkDraft } from '../src/studio/check';
 import { buildBlocks } from '../src/studio/blocks';
 import { DEFAULT_LAYOUT, DEFAULT_PAD, DEFAULT_SIGNATORY, EMPTY_TEXT, FORMS, type LetterDraft } from '../src/studio/model';
-import { addDispatch, appendAudit, formatNumber, issueLetter, letterHash, matches, nextSerial, toCsv, verifyAudit } from '../src/studio/register';
+import { addDispatch, issueLetter } from '../src/studio/office';
+import { appendAudit, formatNumber, letterHash, matches, nextSerial, toCsv, verifyAudit } from '../src/studio/register';
 import { getItem, initStore } from '../src/lib/store';
 
 const pad = { ...DEFAULT_PAD, officeHi: 'कार्यालय', officeCode: 'DEO', section: 'EST' };

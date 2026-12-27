@@ -9,6 +9,7 @@ import { DEFAULT_PAD, DEFAULT_SIGNATORY, type LetterPad, type Signatory } from '
 import { formatNumber } from './register';
 import { lockAll, unlock, useOpenArt } from './signer';
 import type { Art } from './blocks';
+import { may, useOffice } from './office';
 
 export const DEFAULT_PADS = [DEFAULT_PAD];
 export const DEFAULT_SIGNATORIES = [DEFAULT_SIGNATORY];
@@ -40,8 +41,10 @@ export function PadEditor() {
   const up = (o: Partial<LetterPad>) => setPads(ps => ps.map(x => (x.id === p.id ? { ...x, ...o } : x)));
   const txt = (k: keyof LetterPad, label: string, hint?: string) => <Field label={label} hint={hint}><input value={String(p[k] ?? '')} onChange={e => up({ [k]: e.target.value })} /></Field>;
   const num = (k: keyof LetterPad, label: string, min: number, max: number) => <Field label={label}><input type="number" min={min} max={max} value={Number(p[k])} onChange={e => up({ [k]: Math.min(max, Math.max(min, Number(e.target.value) || min)) })} /></Field>;
+  const office = useOffice(); const admin = may.admin(office);
   return (
-    <div className="space-y-4">
+    <fieldset disabled={!admin} className="space-y-4">
+      {!admin && <p className="text-sm text-gray-700">लेटर पैड केवल प्रशासक बदल सकते हैं (only an administrator can change letter pads).</p>}
       <div className="flex flex-wrap items-end gap-2">
         <Field label="लेटर पैड (Letter pad)" className="flex-1 min-w-48"><select value={p.id} onChange={e => setId(e.target.value)}>{pads.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
         <Btn onClick={() => { const n = { ...p, id: newId(), name: `${p.name} (2)` }; setPads(ps => [...ps, n]); setId(n.id); }}><Copy className="w-4 h-4" />प्रति बनाएँ (Duplicate)</Btn>
@@ -70,13 +73,13 @@ export function PadEditor() {
       <fieldset className="border border-gray-200 rounded-lg p-3 space-y-3">
         <legend className="text-sm font-bold px-1">पत्रांक श्रृंखला (Letter numbering)</legend>
         <div className="grid sm:grid-cols-2 gap-3">
-          {txt('officeCode', 'कार्यालय कोड (Office code)')}{txt('section', 'शाखा कोड (Section code)', 'हर कंप्यूटर/शाखा का अलग कोड रखें (use a different code on each computer)')}
+          {txt('officeCode', 'कार्यालय कोड (Office code)')}{txt('section', 'शाखा कोड (Section code)', office.on ? 'हर शाखा का अलग कोड (a different code for each section)' : 'हर कंप्यूटर/शाखा का अलग कोड रखें (use a different code on each computer)')}
           {txt('numberPattern', 'प्रारूप (Pattern)', '{OFFICE} {SECTION} {SERIAL} {SERIAL4} {YEAR} {FY} {FILE}')}
           <Field label="क्रमांक पुनः आरंभ (Serial restarts)"><select value={p.serialReset} onChange={e => up({ serialReset: e.target.value as LetterPad['serialReset'] })}><option value="calendar">1 जनवरी (January)</option><option value="financial">1 अप्रैल (April, financial year)</option></select></Field>
         </div>
         <p className="text-xs text-gray-600">उदाहरण (Example): <b>{formatNumber(p, 42, todayISO(), 'F-1')}</b></p>
       </fieldset>
-    </div>
+    </fieldset>
   );
 }
 
@@ -108,6 +111,7 @@ export function SignatoryEditor() {
   const open = useOpenArt()[s.id];
   const [edit, setEdit] = useState<Art | null>(null);
   const [pin, setPin] = useState(''); const [pin2, setPin2] = useState(''); const [busy, setBusy] = useState(false);
+  const office = useOffice(); const admin = may.admin(office); const mine = may.sign(office, s.id);
   const reset = () => { setEdit(null); setPin(''); setPin2(''); };
   const up = (o: Partial<Signatory>) => setList(l => l.map(x => (x.id === s.id ? { ...x, ...o } : x)));
   const txt = (k: 'nameHi' | 'nameEn' | 'desigHi' | 'desigEn', label: string) => <Field label={label}><input value={s[k]} onChange={e => up({ [k]: e.target.value })} /></Field>;
@@ -116,17 +120,17 @@ export function SignatoryEditor() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-2">
         <Field label="हस्ताक्षरकर्ता (Signatory)" className="flex-1 min-w-48"><select value={s.id} onChange={e => { setId(e.target.value); reset(); }}>{list.map((x, i) => <option key={x.id} value={x.id}>{x.desigHi || x.desigEn || x.nameHi || x.nameEn || `अधिकारी ${i + 1} (Officer)`}</option>)}</select></Field>
-        <Btn onClick={() => { const n = { ...DEFAULT_SIGNATORY, id: newId() }; setList(l => [...l, n]); setId(n.id); reset(); }}><Plus className="w-4 h-4" />जोड़ें (Add)</Btn>
-        {list.length > 1 && <Btn kind="danger" onClick={() => { if (confirm('इस हस्ताक्षरकर्ता को हटाएँ? (Delete this signatory?)')) { setList(l => l.filter(x => x.id !== s.id)); setId(list.find(x => x.id !== s.id)!.id); reset(); } }}><Trash2 className="w-4 h-4" />हटाएँ (Delete)</Btn>}
+        {admin && <Btn onClick={() => { const n = { ...DEFAULT_SIGNATORY, id: newId() }; setList(l => [...l, n]); setId(n.id); reset(); }}><Plus className="w-4 h-4" />जोड़ें (Add)</Btn>}
+        {admin && list.length > 1 && <Btn kind="danger" onClick={() => { if (confirm('इस हस्ताक्षरकर्ता को हटाएँ? (Delete this signatory?)')) { setList(l => l.filter(x => x.id !== s.id)); setId(list.find(x => x.id !== s.id)!.id); reset(); } }}><Trash2 className="w-4 h-4" />हटाएँ (Delete)</Btn>}
       </div>
-      <div className="grid sm:grid-cols-2 gap-3">
+      <fieldset disabled={!admin} className="grid sm:grid-cols-2 gap-3">
         {txt('nameHi', 'नाम — हिंदी')}{txt('nameEn', 'Name — English')}{txt('desigHi', 'पदनाम — हिंदी')}{txt('desigEn', 'Designation — English')}
         <Field label="कार्यालय/स्थान — हिंदी"><textarea rows={2} value={s.placeHi} onChange={e => up({ placeHi: e.target.value })} /></Field>
         <Field label="Office/place — English"><textarea rows={2} value={s.placeEn} onChange={e => up({ placeEn: e.target.value })} /></Field>
-      </div>
+      </fieldset>
       <fieldset className="border border-gray-200 rounded-lg p-3 space-y-3">
         <legend className="text-sm font-bold px-1">हस्ताक्षर एवं मुहर चित्र (Signature and seal image)</legend>
-        {!cryptoAvailable() ? <p className="text-sm text-red-700">यह सुविधा केवल HTTPS या localhost पर उपलब्ध है (available only over HTTPS or localhost).</p> : edit ? <>
+        {!mine ? <p className="text-sm text-gray-700">हस्ताक्षर चित्र केवल इस पद से जुड़े अधिकारी अपने लॉगिन से जोड़ सकते हैं (only the officer linked to this post can add the image, from their own login).</p> : !cryptoAvailable() ? <p className="text-sm text-red-700">यह सुविधा केवल HTTPS या localhost पर उपलब्ध है (available only over HTTPS or localhost).</p> : edit ? <>
           <div className="grid sm:grid-cols-2 gap-3">
             <ImagePick label="हस्ताक्षर (Signature)" value={edit.sign} max={700} clear onPick={u => setEdit({ ...edit, sign: u })} onClear={() => setEdit({ ...edit, sign: undefined })} />
             <ImagePick label="मुहर (Seal)" value={edit.seal} max={600} clear onPick={u => setEdit({ ...edit, seal: u })} onClear={() => setEdit({ ...edit, seal: undefined })} />

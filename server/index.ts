@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { aiConfigured, analyzeDocumentFormat, ASSIST_TASKS, assistText, chatWithAssistant, generateNoteSheet, transcribeAudio, type AssistTask } from './gemini';
 
+import { OfficeDb, officeRouter } from './office';
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ACCESS_CODE = process.env.OFFICE_ACCESS_CODE?.trim() ?? '';
 const FRAME = process.env.FRAME_ANCESTORS?.trim() || "'self' https://*.google.com https://*.googleusercontent.com https://*.usercontent.goog";
@@ -50,22 +52,29 @@ export function createApp({ dev = false } = {}) {
     next();
   });
 
+  const dir = process.env.OFFICE_DATA_DIR?.trim();
+  const office = dir ? officeRouter(new OfficeDb(path.resolve(root, dir))) : null;
+
   const api = express.Router();
   api.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  api.get('/health', (_req, res) => void res.json({ ok: true, ai: aiConfigured(), codeRequired: !!ACCESS_CODE }));
+  api.get('/health', (_req, res) => void res.json({ ok: true, ai: aiConfigured(), codeRequired: !!ACCESS_CODE && !office, office: !!office }));
 
   // Another website open in the same browser must not be able to spend this office's AI quota.
   api.use((req, res, next) => {
     const site = req.get('sec-fetch-site');
     const origin = req.get('origin');
-    let foreign = site === 'cross-site';
+    let foreign = site === 'cross-site' || site === 'same-site';
     if (origin && !site) { try { foreign = new URL(origin).host !== req.get('host'); } catch { foreign = true; } }
     if (foreign) return void res.status(403).json({ error: 'Cross-site request refused' });
     next();
   });
+  // Before the AI limit: every open screen checks for new entries, and an office may share one address.
+  if (office) api.use('/office', limiter(3000, 60_000), office.router);
   api.use(limiter(30, 60_000));
   api.use((req, res, next) => {
-    if (ACCESS_CODE) {
+    if (office) {
+      if (!office.current(req)) return void res.status(401).json({ error: 'लॉगिन करें (sign in first)' });
+    } else if (ACCESS_CODE) {
       const h = (s: string) => createHash('sha256').update(s).digest();
       if (!timingSafeEqual(h(decode(req.get('x-office-code') ?? '')), h(ACCESS_CODE))) return void res.status(401).json({ error: 'Office access code needed: enter it in Settings (सेटिंग्स में कार्यालय कोड भरें)' });
     }
@@ -136,7 +145,7 @@ async function main() {
   const host = process.env.HOST || '0.0.0.0';
   app.listen(port, host, () => {
     console.log(`Office AIsistant: http://localhost:${port}  (AI ${aiConfigured() ? 'on' : 'off'}${ACCESS_CODE ? ', access code on' : ''})`);
-    if (host === '0.0.0.0' && aiConfigured() && !ACCESS_CODE) console.warn('Anyone on this network can use the AI quota. Set OFFICE_ACCESS_CODE to restrict it.');
+    if (host === '0.0.0.0' && aiConfigured() && !ACCESS_CODE && !process.env.OFFICE_DATA_DIR) console.warn('Anyone on this network can use the AI quota. Set OFFICE_ACCESS_CODE to restrict it.');
   });
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) void main();

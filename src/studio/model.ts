@@ -85,6 +85,9 @@ export interface LetterDraft {
   /** Signature image was affixed at approval, for this signatory. */
   signed: boolean;
   approvedAt?: string;
+  /** Office mode only, set by the server: login names of the drafter and the approver. */
+  by?: string;
+  approvedBy?: string;
   issuedAt?: string;
   hash?: string;
   /** Letterhead and signatory exactly as issued: later settings edits must not change an issued letter. */

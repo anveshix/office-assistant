@@ -57,8 +57,8 @@ export default function TemplateManager() {
       <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={handleFileUpload} className="hidden" />
 
       <div className="space-y-4">
-        <h3 className="font-semibold text-gray-700">Learned Templates</h3>
-        {learnedFormats.length === 0 && <p className="text-sm text-gray-400">No templates learned yet.</p>}
+        <h3 className="font-semibold text-gray-700">सीखे हुए प्रारूप (Learned templates)</h3>
+        {learnedFormats.length === 0 && <p className="text-sm text-gray-400">अभी कोई प्रारूप नहीं (none yet).</p>}
         {learnedFormats.map(fmt => (
           <div key={fmt.id} className="p-4 bg-gray-50 rounded-lg border border-gray-100 flex items-center justify-between">
             <div className="flex items-center space-x-3">

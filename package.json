@@ -8,6 +8,7 @@
     "build": "vite build",
     "start": "tsx server/index.ts --prod",
     "preview": "npm run build && npm start",
+    "reset-password": "tsx server/reset-password.ts",
     "test": "vitest run",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit"

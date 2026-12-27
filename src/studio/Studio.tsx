@@ -1,15 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, FileDown, FilePlus2, FolderOpen, Info, Lock, PenLine, Printer, Send, Sparkles, Trash2, Type, XCircle } from 'lucide-react';
 import { Btn, Dialog, download, errText, Field, inputCls, toast } from '../ui';
-import { getItem, setItem, transact, useStored } from '../lib/store';
+import { getItem, setItem, useStored } from '../lib/store';
 import { newId } from '../lib/id';
+import { cryptoAvailable } from '../lib/vault';
 import { amountPhrase, formatDate, krutiDevToUnicode, romanToHindi, todayISO } from '../lib/hindi';
 import { assist } from '../services/geminiService';
 import { DEFAULT_LAYOUT, ENGLISH_FONTS, FORMS, HINDI_FONTS, langsOf, MARGIN_PRESETS, type FormId, type Lang, type Layout, type LetterDraft, type LetterPad, type LetterText, type Signatory } from './model';
 import { GLOSSARY, PHRASES, TEMPLATES } from './templates';
 import { checkDraft, fieldsOf } from './check';
 import { fromTemplate } from './convert';
-import { appendAudit, DISPATCH_MODES, issueLetter, matches, NONE, type DispatchEntry } from './register';
+import { DISPATCH_MODES, matches, NONE, type DispatchEntry } from './register';
+import { approveLetter, deleteLetter, issueLetter, may, opened, reopenLetter, saveLetter, saving, settled, useOffice } from './office';
 import { DEFAULT_PADS, DEFAULT_SIGNATORIES, PadEditor, SignatoryEditor } from './Setup';
 import { unlock, useOpenArt } from './signer';
 import Pages, { printFrom } from './Pages';
@@ -22,11 +24,7 @@ const ROWS: Partial<Record<keyof LetterText, number>> = { sender: 2, recipient: 
 const STATUS = { draft: ['प्रारूप (Draft)', 'bg-gray-200 text-gray-800'], approved: ['अनुमोदित (Approved)', 'bg-blue-100 text-blue-900'], issued: ['निर्गत (Issued)', 'bg-green-100 text-green-900'] } as const;
 
 /** An issued letter in storage is final: a stale tab must not write an old draft over it. */
-export function persist(d: LetterDraft) {
-  const all = getItem<LetterDraft[]>('letters', []);
-  if (all.find(x => x.id === d.id)?.status === 'issued') return;
-  setItem('letters', [d, ...all.filter(x => x.id !== d.id)]);
-}
+const ONLY_SIGNATORY = 'केवल इस पत्र के हस्ताक्षरकर्ता (only the signatory of this letter)';
 
 interface Props { incoming: LetterDraft | null; onTaken: () => void; userName: string; aiReady: boolean }
 
@@ -50,10 +48,43 @@ export default function Studio({ incoming, onTaken, userName, aiReady }: Props) 
   const focus = useRef<{ field: keyof LetterText; el: HTMLTextAreaElement } | null>(null);
   const dirty = useRef(false);
   const live = useRef(d); live.current = d;
+  const [unsaved, setUnsaved] = useState(false);
+  const office = useOffice();
 
-  useEffect(() => { if (incoming) { flush(); setD(incoming); persist(incoming); onTaken(); } }, [incoming]);
+  const persist = (x: LetterDraft): Promise<boolean> => {
+    if (x.status !== 'draft') return Promise.resolve(true);
+    return saveLetter(x, userName).then(() => { setUnsaved(false); return true; }, e => {
+      if ((e as Error).name === 'Conflict') {
+        // Never lose either person's text: this one continues as a separate draft.
+        if (live.current.id !== x.id) { toast(errText(e), true); return false; }
+        const copy: LetterDraft = { ...live.current, id: newId(), status: 'draft', updatedAt: new Date().toISOString() };
+        dirty.current = false; setD(copy);
+        toast(`${errText(e)}। आपका पाठ नई प्रति में है (your text is kept in a new copy)`, true);
+        return persist(copy).then(() => false);
+      }
+      setUnsaved(true);
+      if (live.current.id === x.id) { dirty.current = true; clearTimeout(retry.current); retry.current = setTimeout(flush, 5000); }
+      toast(errText(e), true);
+      return false;
+    });
+  };
+  const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Before a locking step the server must hold exactly the text on screen. */
+  const saveNow = async () => { flush(); await settled(); if (dirty.current || live.current.id !== d.id) throw new Error('पत्र अभी सहेजा नहीं गया (the letter is not saved yet)'); };
+
+  useEffect(() => { if (incoming) { flush(); setD(incoming); void persist(incoming); if (incoming.status !== 'draft' || letters.some(l => l.id === incoming.id)) opened(incoming); onTaken(); } }, [incoming]);
+  useEffect(() => { if (letters.some(l => l.id === d.id && l.updatedAt === d.updatedAt)) opened(d); }, [d.id]);
+  useEffect(() => {
+    // Someone else (or another tab) changed the letter that is open here.
+    const s = letters.find(l => l.id === d.id);
+    if (s && s.updatedAt !== d.updatedAt && !dirty.current && !saving) { opened(s); setD(s); }
+  }, [letters]);
+  useEffect(() => {
+    const f = (e: BeforeUnloadEvent) => { if (office.on && (dirty.current || saving)) e.preventDefault(); };
+    window.addEventListener('beforeunload', f); return () => window.removeEventListener('beforeunload', f);
+  }, [office.on]);
   useEffect(() => { setItem('current_letter', d.id); if (!langsOf(d.mode).includes(lang)) setLang(langsOf(d.mode)[0]); }, [d.id, d.mode]);
-  const flush = () => { if (dirty.current) { dirty.current = false; persist(live.current); } };
+  const flush = () => { if (dirty.current) { dirty.current = false; void persist(live.current); } };
   useEffect(() => { if (!dirty.current) return; const t = setTimeout(flush, 600); return () => clearTimeout(t); }, [d]);
   useEffect(() => {
     const f = () => flush();
@@ -72,6 +103,7 @@ export default function Studio({ incoming, onTaken, userName, aiReady }: Props) 
   const art = d.signed && locked ? openArt : undefined;
   const cancelled = dispatch.some(e => e.letterId === d.id && e.cancelled);
   const issues = useMemo(() => checkDraft(d, pad, sg), [d, pad, sg]);
+  const canApprove = may.approve(office, sg?.id);
   const errors = issues.filter(i => i.level === 'error').length;
   const t = d.text[lang];
   const f = FORMS[d.form];
@@ -79,7 +111,7 @@ export default function Studio({ incoming, onTaken, userName, aiReady }: Props) 
   const change = useCallback((o: Partial<LetterDraft>) => { dirty.current = true; setD(p => ({ ...p, ...o, updatedAt: new Date().toISOString() })); }, []);
   const setText = (k: keyof LetterText, v: string, q: Lang = lang) => { dirty.current = true; setD(p => ({ ...p, updatedAt: new Date().toISOString(), text: { ...p.text, [q]: { ...p.text[q], [k]: v } } })); };
   const setLayout = (o: Partial<Layout>) => { const layout = { ...d.layout, ...o }; change({ layout }); if (d.form !== 'note') setItem('layout', { ...layout, numbering: 'from2' }); };
-  const load = (x: LetterDraft) => { flush(); setD(x); persist(x); setDlg(''); };
+  const load = (x: LetterDraft) => { flush(); setD(x); void persist(x); setDlg(''); };
   const run = async (fn: () => Promise<void>) => { setBusy(true); try { await fn(); } catch (e) { toast(errText(e), true); } setBusy(false); };
 
   /** Goes through the browser's edit history, so Ctrl+Z undoes it. */
@@ -106,15 +138,6 @@ export default function Studio({ incoming, onTaken, userName, aiReady }: Props) 
     if (a !== b) insert(fn(value.slice(a, b)), a, b); else insert(fn(value), 0, value.length);
   };
 
-  const setStatus = async (next: LetterDraft, what: string) => {
-    dirty.current = false;
-    await transact(['letters', 'audit'], v => {
-      const all: LetterDraft[] = v.letters ?? [];
-      if (all.find(x => x.id === next.id)?.status === 'issued') throw new Error('यह पत्र पहले ही निर्गत है (already issued)');
-      return { puts: { letters: [next, ...all.filter(x => x.id !== next.id)], audit: appendAudit(v.audit, userName, `${what} ${next.id}`) }, result: undefined };
-    });
-    setD(next);
-  };
   const fileName = d.number || t.subject || d.name || 'letter';
   const exportWord = () => run(async () => {
     if (d.signed && !openArt && !confirm('हस्ताक्षर लॉक है, इसलिए Word फ़ाइल में हस्ताक्षर नहीं होगा। जारी रखें? (The signature is locked and will be left out. Continue?)')) return;
@@ -143,10 +166,12 @@ export default function Studio({ incoming, onTaken, userName, aiReady }: Props) 
         <Btn onClick={() => setDlg('pad')}>लेटर पैड (Letter pad)</Btn>
         <Btn onClick={() => setDlg('sign')}><PenLine className="w-4 h-4" />हस्ताक्षर (Signature)</Btn>
         <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${cancelled ? 'bg-red-100 text-red-900' : STATUS[d.status][1]}`}>{cancelled ? 'रद्द (Cancelled)' : STATUS[d.status][0]}{d.number && ` · ${d.number}`}</span>
+        {unsaved && <span role="status" className="text-xs font-bold px-2.5 py-1 rounded-full bg-red-100 text-red-900">सहेजा नहीं गया (Not saved)</span>}
+        {office.on && d.by && <span className="text-xs text-gray-600">लेखक (By): {d.by}{d.approvedBy && ` · अनुमोदन (Approved): ${d.approvedBy}`}</span>}
         <div className="flex flex-wrap gap-2 md:ml-auto">
-          {d.status === 'draft' && <Btn kind="primary" disabled={errors > 0} title={errors ? `${errors} त्रुटि ठीक करें (fix errors first)` : ''} onClick={() => setDlg('approve')}><CheckCircle2 className="w-4 h-4" />अनुमोदित करें (Approve)</Btn>}
+          {d.status === 'draft' && <Btn kind="primary" disabled={errors > 0 || !canApprove} title={errors ? `${errors} त्रुटि ठीक करें (fix errors first)` : canApprove ? '' : ONLY_SIGNATORY} onClick={() => setDlg('approve')}><CheckCircle2 className="w-4 h-4" />अनुमोदित करें (Approve)</Btn>}
           {d.status === 'approved' && <>
-            <Btn disabled={busy} onClick={() => run(() => setStatus({ ...d, status: 'draft', signed: false, frozen: undefined, approvedAt: undefined, updatedAt: new Date().toISOString() }, 'REOPEN'))}>संपादन हेतु खोलें (Reopen)</Btn>
+            <Btn disabled={busy || !canApprove} title={canApprove ? '' : ONLY_SIGNATORY} onClick={() => run(async () => setD(await reopenLetter(d.id, userName)))}>संपादन हेतु खोलें (Reopen)</Btn>
             {d.form !== 'note' && <Btn kind="good" onClick={() => setDlg('issue')}><Send className="w-4 h-4" />निर्गत करें (Issue)</Btn>}
           </>}
           {d.status === 'issued' && <Btn onClick={() => load({ ...d, id: newId(), status: 'draft', number: '', signed: false, hash: undefined, frozen: undefined, approvedAt: undefined, issuedAt: undefined, date: todayISO(), createdAt: new Date().toISOString() })}><Copy className="w-4 h-4" />नई प्रति (Duplicate)</Btn>}
@@ -233,10 +258,10 @@ export default function Studio({ incoming, onTaken, userName, aiReady }: Props) 
       </div>
 
       {dlg === 'new' && <TemplatePicker onClose={() => setDlg('')} onPick={x => { const n = fromTemplate(x, pads.find(p => p.id === d.padId) ?? pads[0], sgs.find(s => s.id === d.signatoryId) ?? sgs[0], layoutPref); load({ ...n, mode: d.mode }); }} />}
-      {dlg === 'open' && <LetterList letters={letters} currentId={d.id} onClose={() => setDlg('')} onOpen={x => { flush(); setD(x); setDlg(''); }} />}
+      {dlg === 'open' && <LetterList userName={userName} letters={letters} currentId={d.id} onClose={() => setDlg('')} onOpen={x => { flush(); opened(x); setD(x); setDlg(''); }} />}
       {dlg === 'pad' && <Dialog wide title="लेटर पैड (Letter pad)" onClose={() => setDlg('')}><PadEditor /></Dialog>}
       {dlg === 'sign' && <Dialog wide title="हस्ताक्षरकर्ता (Signatories)" onClose={() => setDlg('')}><SignatoryEditor /></Dialog>}
-      {dlg === 'approve' && <ApproveDialog sg={sg} warnings={issues.length} onClose={() => setDlg('')} onApprove={signed => run(async () => { await setStatus({ ...d, status: 'approved', signed, frozen: { pad, signatory: sg && { ...sg, art: undefined } }, approvedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }, signed ? 'APPROVE+SIGN' : 'APPROVE'); setDlg(''); })} />}
+      {dlg === 'approve' && <ApproveDialog sg={sg} warnings={issues.length} onClose={() => setDlg('')} onApprove={signed => run(async () => { await saveNow(); setD(await approveLetter(live.current, pad, sg, signed, userName)); setDlg(''); })} />}
       {dlg === 'issue' && <IssueDialog busy={busy} mode={d.dispatchMode} onClose={() => setDlg('')} onIssue={m => run(async () => { const out = await issueLetter({ ...d, dispatchMode: m }, pad, sg, userName); setD(out); setDlg(''); toast(`निर्गत: ${out.number} — पंजी में दर्ज (entered in the dispatch register)`); })} />}
       {dlg === 'insert' && <InsertDialog lang={lang} date={d.date} onClose={() => setDlg('')} onInsert={s => { setDlg(''); setTimeout(() => insert(s)); }} />}
       {dlg === 'ai' && <AiDialog draft={d} lang={lang} onClose={() => setDlg('')} onUse={(k, s, q) => setText(k, s, q)} onBoth={() => change({ mode: 'both' })} />}
@@ -260,7 +285,7 @@ function TemplatePicker({ onPick, onClose }: { onPick: (t: (typeof TEMPLATES)[nu
   );
 }
 
-function LetterList({ letters, currentId, onOpen, onClose }: { letters: LetterDraft[]; currentId: string; onOpen: (d: LetterDraft) => void; onClose: () => void }) {
+function LetterList({ userName, letters, currentId, onOpen, onClose }: { userName: string; letters: LetterDraft[]; currentId: string; onOpen: (d: LetterDraft) => void; onClose: () => void }) {
   const [q, setQ] = useState('');
   const hit = letters.filter(l => matches(q, l.number, l.fileNo, l.name, l.text.hi.subject, l.text.en.subject, l.text.hi.recipient, l.text.en.recipient, l.text.hi.body, l.text.en.body));
   return (
@@ -270,9 +295,9 @@ function LetterList({ letters, currentId, onOpen, onClose }: { letters: LetterDr
         <li key={l.id} className="flex items-center gap-3 py-2">
           <button type="button" className="flex-1 text-left min-w-0 hover:underline" onClick={() => onOpen(l)}>
             <span className="block text-sm font-semibold truncate">{l.text.hi.subject || l.text.en.subject || l.text.hi.title || l.name || '—'}</span>
-            <span className="block text-xs text-gray-600">{l.number || 'संख्या रहित (no number)'} · {formatDate(l.date, 'hi')} · {STATUS[l.status][0]}</span>
+            <span className="block text-xs text-gray-600">{l.number || 'संख्या रहित (no number)'} · {formatDate(l.date, 'hi')} · {STATUS[l.status][0]}{l.by && ` · ${l.by}`}</span>
           </button>
-          {l.status !== 'issued' && l.id !== currentId && <Btn small kind="danger" aria-label="Delete draft" onClick={() => { if (confirm('यह प्रारूप हटाएँ? (Delete this draft?)')) setItem('letters', letters.filter(x => x.id !== l.id)); }}><Trash2 className="w-3.5 h-3.5" /></Btn>}
+          {l.status !== 'issued' && l.id !== currentId && <Btn small kind="danger" aria-label="Delete draft" onClick={() => { if (confirm('यह प्रारूप हटाएँ? (Delete this draft?)')) deleteLetter(l.id, userName).catch(e => toast(errText(e), true)); }}><Trash2 className="w-3.5 h-3.5" /></Btn>}
         </li>))}</ul>
       {!hit.length && <p className="text-sm text-gray-600">कोई पत्र नहीं मिला (no letters found).</p>}
     </Dialog>
@@ -286,7 +311,7 @@ function ApproveDialog({ sg, warnings, onApprove, onClose }: { sg?: Signatory; w
       <p className="text-sm">अनुमोदन के बाद पाठ लॉक हो जाएगा और “प्रारूप” चिह्न हट जाएगा। (The text will be locked and the DRAFT mark removed.)</p>
       {warnings > 0 && <p className="text-sm text-amber-900">{warnings} सुझाव शेष हैं (suggestions remain).</p>}
       <Btn kind="primary" className="w-full" onClick={() => onApprove(false)}>स्याही से हस्ताक्षर करूँगा (Approve, sign in ink)</Btn>
-      {sg?.art ? <form className="border-t border-gray-200 pt-4 space-y-3" onSubmit={async e => { e.preventDefault(); setBusy(true); setErr(''); try { await unlock(sg, pin); onApprove(true); } catch (x) { setErr(errText(x)); setBusy(false); } }}>
+      {sg?.art && cryptoAvailable() ? <form className="border-t border-gray-200 pt-4 space-y-3" onSubmit={async e => { e.preventDefault(); setBusy(true); setErr(''); try { await unlock(sg, pin); onApprove(true); } catch (x) { setErr(errText(x)); setBusy(false); } }}>
         <Field label={`${sg.desigHi || sg.desigEn} का पिन (signatory’s PIN)`} hint="केवल हस्ताक्षरकर्ता स्वयं पिन डालें (only the signatory should enter this)"><input type="password" autoComplete="off" value={pin} onChange={e => setPin(e.target.value)} /></Field>
         {err && <p role="alert" className="text-sm text-red-700">{err}</p>}
         <Btn type="submit" className="w-full" disabled={!pin || busy}><PenLine className="w-4 h-4" />हस्ताक्षर चित्र लगाकर अनुमोदित करें (Approve with signature image)</Btn>
