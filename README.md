@@ -56,7 +56,7 @@ State rules differ. Have the establishment and accounts sections check the forma
 
 ```sh
 npm run dev     # http://localhost:3000
-npm run lint
+npm run lint    # types, code rules and accessibility
 npm test
 ```
 

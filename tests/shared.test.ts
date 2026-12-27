@@ -1,9 +1,10 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { amountText, csvCell, numberWords, todayIST, yearLabel, isDate, addDays } from '../src/shared/util.ts';
 import { TEMPLATES, buildDoc, fill } from '../src/shared/templates.ts';
 import { blanksIn, checkDoc, layout } from '../src/shared/layout.ts';
-import { presetSettings } from '../src/shared/presets.ts';
+import { ACTIONS, presetSettings } from '../src/shared/presets.ts';
 
 const office = presetSettings('deo', { hi: 'झारखंड सरकार', en: 'Government of Jharkhand' }, { hi: 'दुमका', en: 'Dumka' });
 
@@ -80,4 +81,30 @@ test('an empty table stops issue, and rows with only a serial number are left ou
   assert.ok(!checkDoc(doc).some(f => f.level === 'error'));
   const t = layout(doc, { office }).find(b => b.k === 'table');
   assert.equal(t?.k === 'table' && t.rows.length, 1);
+});
+
+test('a subject that already says "के संबंध में" is not repeated', () => {
+  const t = TEMPLATES.find(t => t.id === 'letter')!;
+  for (const s of ['सूची भेजने के संबंध में', 'सूची भेजने के संबंध में।', 'सूची भेजने के सम्बन्ध में ।', 'सूची भेजने'])
+    assert.match(buildDoc(t, { subject: s }, 'hi', office).subject, /^सूची भेजने के (संबंध|सम्बन्ध) में।$/, s);
+  assert.equal(buildDoc(t, { subject: 'Regarding the list.' }, 'en', office).subject, 'Regarding the list.');
+});
+
+test('a first letter needs no reference', () => {
+  const t = TEMPLATES.find(t => t.id === 'letter')!, v = { to: 'क', subject: 'ख', matter: 'ग।', request: 'घ।' };
+  for (const l of ['hi', 'en'] as const) {
+    const without = buildDoc(t, v, l, office), withRef = buildDoc(t, { ...v, ref: '12' }, l, office);
+    assert.deepEqual(without.refs, []);
+    assert.ok(!checkDoc(without).some(f => f.level === 'error'));
+    assert.doesNotMatch(without.paras[0], /प्रासंगिक पत्र|cited above/);
+    assert.match(withRef.paras[0], /प्रासंगिक पत्र|cited above/);
+    assert.deepEqual(withRef.refs, ['12']);
+  }
+});
+
+test('every action in the audit log has a Hindi name', () => {
+  const src = readFileSync(new URL('../server/app.ts', import.meta.url), 'utf8');
+  const used = [...src.matchAll(/audit\(q, (?:b\.paper \? '([^']+)' : )?'([^']+)'/g)].flatMap(m => [m[1], m[2]]).filter(Boolean);
+  assert.ok(used.length > 25);
+  for (const a of used) assert.ok(ACTIONS[a], a);
 });

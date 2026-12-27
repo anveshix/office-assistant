@@ -3,7 +3,7 @@ import type { OfficeSettings, User } from './shared/types.ts';
 
 export interface Me { setup: boolean; user: User | null; settings: OfficeSettings | null; ai: boolean; today: string }
 
-export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   const raw = body instanceof Blob;
   let r: Response;
   try {
@@ -15,17 +15,29 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   return j;
 }
 
-export function useLoad<T = any>(path: string | null) {
+/** With refresh, loads again every minute and when the user comes back to the window. */
+export function useLoad<T>(path: string | null, refresh = false) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState('');
-  const [n, setN] = useState(0);
+  const [n, setN] = useState(0), reload = useCallback(() => setN(x => x + 1), []);
   useEffect(() => {
     if (!path) return;
     let live = true;
     api<T>('GET', path).then(d => { if (live) { setData(d); setError(''); } }, e => live && setError(e.message));
     return () => { live = false; };
   }, [path, n]);
-  return { data, error, reload: useCallback(() => setN(x => x + 1), []) };
+  useEffect(() => {
+    if (!error) return;
+    window.addEventListener('signed-in', reload);
+    return () => window.removeEventListener('signed-in', reload);
+  }, [error, reload]);
+  useEffect(() => {
+    if (!refresh) return;
+    const f = () => { if (!document.hidden) reload(); }, t = setInterval(f, 60_000);
+    window.addEventListener('focus', f);
+    return () => { clearInterval(t); window.removeEventListener('focus', f); };
+  }, [refresh, reload]);
+  return { data, error, reload };
 }
 
 export const qs = (o: Record<string, string | number | boolean | undefined>) => '?' + new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v !== undefined && v !== false).map(([k, v]) => [k, v === true ? '1' : String(v)])).toString();

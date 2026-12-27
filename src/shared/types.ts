@@ -77,6 +77,8 @@ export interface FileRow {
   review_date: string | null; opened_date: string;
 }
 
+/** One line of the history of a paper. */
+export interface Entry { at: string; user_name: string; action: string; detail: string }
 export interface Movement { id: number; from_holder: string; to_holder: string; remark: string; moved_date: string; by_name: string }
 export interface Attachment { id: number; name: string; mime: string; size: number; label: string; created_at: string }
 

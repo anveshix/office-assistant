@@ -16,13 +16,13 @@ export const FORMS: Record<Form, Bi & { title?: Bi }> = {
 
 export const KINDS: Record<InwardKind, Bi & { days: number | null; basis: string }> = {
   general: { hi: 'सामान्य पत्र', en: 'General', days: null, basis: '' },
-  rti: { hi: 'सूचना का अधिकार आवेदन', en: 'RTI application', days: 30, basis: 'RTI Act 2005, s. 7(1): 30 days (48 hours where life or liberty is concerned)' },
-  rti_appeal: { hi: 'आर.टी.आई. प्रथम अपील', en: 'RTI first appeal', days: 30, basis: 'RTI Act 2005, s. 19(6): 30 days, at most 45 with recorded reasons' },
-  grievance: { hi: 'जन शिकायत', en: 'Public grievance', days: 21, basis: 'DARPG guidelines, 23 Aug 2024 (CPGRAMS): 21 days. A State portal may set its own limit' },
-  court: { hi: 'न्यायालय वाद', en: 'Court case', days: null, basis: 'Enter the date fixed by the court' },
-  assembly: { hi: 'विधानसभा / संसद प्रश्न', en: 'Assembly / Parliament question', days: null, basis: 'Enter the date given by the department' },
-  vip: { hi: 'जन-प्रतिनिधि का पत्र', en: 'MP / MLA reference', days: null, basis: 'Enter a due date' },
-  audit: { hi: 'लेखापरीक्षा कंडिका', en: 'Audit para', days: null, basis: 'Enter the date given by the audit office' },
+  rti: { hi: 'सूचना का अधिकार आवेदन', en: 'RTI application', days: 30, basis: 'RTI Act 2005, s. 7(1): 30 days, 48 hours where life or liberty is concerned (30 दिन, जीवन या स्वतंत्रता के विषय में 48 घंटे)' },
+  rti_appeal: { hi: 'आर.टी.आई. प्रथम अपील', en: 'RTI first appeal', days: 30, basis: 'RTI Act 2005, s. 19(6): 30 days, at most 45 with recorded reasons (30 दिन, कारण सहित अधिकतम 45)' },
+  grievance: { hi: 'जन शिकायत', en: 'Public grievance', days: 21, basis: 'DARPG guidelines, 23 Aug 2024 (CPGRAMS): 21 days. A State portal may set its own limit (21 दिन, राज्य पोर्टल की सीमा भिन्न हो सकती है)' },
+  court: { hi: 'न्यायालय वाद', en: 'Court case', days: null, basis: 'Enter the date fixed by the court (न्यायालय द्वारा निर्धारित तिथि दें)' },
+  assembly: { hi: 'विधानसभा / संसद प्रश्न', en: 'Assembly / Parliament question', days: null, basis: 'Enter the date given by the department (विभाग द्वारा दी गई तिथि दें)' },
+  vip: { hi: 'जन-प्रतिनिधि का पत्र', en: 'MP / MLA reference', days: null, basis: 'Enter a due date (देय तिथि दें)' },
+  audit: { hi: 'लेखापरीक्षा कंडिका', en: 'Audit para', days: null, basis: 'Enter the date given by the audit office (लेखापरीक्षा कार्यालय की तिथि दें)' },
 };
 
 export const PRIORITIES: Record<Priority, Bi> = {
@@ -106,3 +106,39 @@ export function presetSettings(type: string, state: Bi, place: Bi): OfficeSettin
     yearBasis: 'calendar', physicalApproval: true, houseStyle: '',
   };
 }
+
+/** Hindi names of the actions written to the audit log. */
+export const ACTIONS: Record<string, string> = {
+  'backup downloaded': 'बैकअप लिया गया',
+  'cancelled': 'रद्द',
+  'direct dispatch entry': 'सीधे निर्गत प्रविष्टि',
+  'dispatched': 'निर्गत',
+  'disposed': 'निष्पादित',
+  'draft created': 'प्रारूप बना',
+  'draft deleted': 'प्रारूप हटाया',
+  'edited during approval': 'अनुमोदन के समय संशोधन',
+  'entry changed': 'प्रविष्टि संशोधित',
+  'file closed': 'संचिका बंद',
+  'file index changed': 'अनुक्रमणी संशोधित',
+  'file opened': 'संचिका खोली',
+  'file reopened': 'संचिका पुनः खोली',
+  'format deleted': 'प्रारूप नमूना हटाया',
+  'letter received': 'पत्र प्राप्त',
+  'login': 'लॉग-इन',
+  'login failed': 'लॉग-इन असफल',
+  'next number set': 'अगली संख्या निर्धारित',
+  'password changed': 'पासवर्ड बदला',
+  'reopened': 'पुनः खोला',
+  'reply received': 'उत्तर प्राप्त',
+  'returned': 'वापस',
+  'scan attached': 'स्कैन जोड़ा',
+  'scan removed': 'स्कैन हटाया',
+  'sent for approval': 'अनुमोदन हेतु भेजा',
+  'settings changed': 'सेटिंग बदली',
+  'setup': 'सेटअप',
+  'user changed': 'उपयोगकर्ता संशोधित',
+  'user created': 'उपयोगकर्ता जोड़ा',
+  'paper approval recorded': 'कागजी अनुमोदन दर्ज',
+  'approved': 'अनुमोदित',
+};
+export const actionName = (a: string) => (ACTIONS[a] ? `${a[0].toUpperCase()}${a.slice(1)} (${ACTIONS[a]})` : a);

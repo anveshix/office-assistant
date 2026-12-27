@@ -78,7 +78,7 @@ export function createApp(db: Db, opts: { setupCode: string; dev?: boolean }) {
   const DOC = 'SELECT d.*, f.file_no, u.name creator, i.diary_no||\'/\'||i.year diary FROM documents d JOIN users u ON u.id=d.created_by LEFT JOIN files f ON f.id=d.file_id LEFT JOIN inward i ON i.id=d.inward_id';
   const INW = 'SELECT i.*, f.file_no, u.name assignee FROM inward i LEFT JOIN files f ON f.id=i.file_id LEFT JOIN users u ON u.id=i.assigned_to';
   const doc = (q: Request, n = id(q)) => {
-    const r = db.get(`${DOC} WHERE d.id=? AND ${visible(q, 'd')}`, n);
+    const r = db.get<Omit<DocRow, 'body'> & { body: string }>(`${DOC} WHERE d.id=? AND ${visible(q, 'd')}`, n);
     if (!r) throw new HttpError(404, 'Document not found (दस्तावेज नहीं मिला)');
     return { ...r, body: JSON.parse(r.body) } as DocRow;
   };
@@ -219,9 +219,10 @@ export function createApp(db: Db, opts: { setupCode: string; dev?: boolean }) {
   });
   api.patch('/inward/:id', canWrite, (q, r) => {
     const x = inw(q), b = InwardIn.omit({ received_date: true, in_reply_to: true }).parse(q.body);
+    const before: Record<string, unknown> = { ...x };
     checkRefs(q, b);
     if (x.confidential && !b.confidential && !senior(q)) throw new HttpError(403, 'Only an officer can remove the confidential mark');
-    const changed = Object.entries(b).filter(([k, v]) => (x as any)[k] !== v).map(([k, v]) => `${k}: ${(x as any)[k] ?? '-'} → ${v ?? '-'}`);
+    const changed = Object.entries(b).filter(([k, v]) => before[k] !== v).map(([k, v]) => `${k}: ${before[k] ?? '-'} → ${v ?? '-'}`);
     db.tx(() => { db.update('inward', x.id, b); if (changed.length) audit(q, 'entry changed', 'inward', x.id, changed.join('; ')); });
     r.json({ ok: true });
   });
@@ -247,6 +248,7 @@ export function createApp(db: Db, opts: { setupCode: string; dev?: boolean }) {
     if (S(q, 'section')) { w.push('d.section=?'); a.push(S(q, 'section')); }
     if (S(q, 'register')) w.push('d.letter_no IS NOT NULL');
     if (S(q, 'awaiting')) w.push("d.status='dispatched' AND d.reply_due IS NOT NULL AND d.replied_on IS NULL");
+    if (S(q, 'awaiting') === 'late') { w.push('d.reply_due<?'); a.push(todayIST()); }
     if (isDate(S(q, 'from'))) { w.push('d.dispatch_date>=?'); a.push(S(q, 'from')); }
     if (isDate(S(q, 'to'))) { w.push('d.dispatch_date<=?'); a.push(S(q, 'to')); }
     const out = list(q, DOC, w, a, S(q, 'register') || S(q, 'awaiting') ? 'd.dispatch_date DESC, d.seq DESC' : 'd.updated_at DESC');
@@ -348,7 +350,14 @@ export function createApp(db: Db, opts: { setupCode: string; dev?: boolean }) {
   });
   api.post('/documents/:id/cancel', canApprove, (q, r) => {
     const d = doc(q), b = z.object({ remark: str(1000, 1) }).parse(q.body); from(d, 'dispatched', 'approved', 'submitted');
-    db.tx(() => { step(d, { status: 'cancelled', remark: b.remark }); audit(q, 'cancelled', 'documents', d.id, b.remark); });
+    db.tx(() => {
+      step(d, { status: 'cancelled', remark: b.remark }); audit(q, 'cancelled', 'documents', d.id, b.remark);
+      // The letter it answered is pending again, or nobody would follow it up.
+      const i = d.letter_no && d.inward_id ? db.get<InwardRow>('SELECT * FROM inward WHERE id=?', d.inward_id) : null;
+      if (i?.status === 'disposed' && i.disposal === `Replied by letter ${d.letter_no}`) {
+        db.update('inward', i.id, { status: 'open', disposal: null, disposed_date: null }); audit(q, 'reopened', 'inward', i.id, `Letter ${d.letter_no} was cancelled`);
+      }
+    });
     r.json({ ok: true });
   });
   api.post('/documents/:id/replied', canWrite, (q, r) => {
@@ -407,9 +416,10 @@ export function createApp(db: Db, opts: { setupCode: string; dev?: boolean }) {
   });
 
   // --------------------------------------------------------- Attachments
+  interface Scan { kind: string; ref: number; name: string; mime: string; data: Uint8Array }
   const parent = (q: Request, kind: string, n: number) => { if (kind === 'inward') inw(q, n); else if (kind === 'documents') doc(q, n); else if (kind === 'files') file(n); else throw new HttpError(404, 'Not found'); };
   api.get('/attachments/:id', (q, r) => {
-    const a = db.get('SELECT * FROM attachments WHERE id=?', id(q));
+    const a = db.get<Scan>('SELECT * FROM attachments WHERE id=?', id(q));
     if (!a) throw new HttpError(404, 'Not found (नहीं मिला)');
     parent(q, a.kind, a.ref);
     r.set({ 'Content-Type': a.mime, 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(a.name)}`, 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
@@ -425,14 +435,14 @@ export function createApp(db: Db, opts: { setupCode: string; dev?: boolean }) {
     r.status(201).json({ ok: true });
   });
   api.delete('/attachments/:id', canApprove, (q, r) => {
-    const a = db.get('SELECT kind,ref,name FROM attachments WHERE id=?', id(q));
+    const a = db.get<Pick<Scan, 'kind' | 'ref' | 'name'>>('SELECT kind,ref,name FROM attachments WHERE id=?', id(q));
     if (!a) throw new HttpError(404, 'Not found');
     db.tx(() => { db.run('DELETE FROM attachments WHERE id=?', id(q)); audit(q, 'scan removed', a.kind, a.ref, a.name); });
     r.json({ ok: true });
   });
 
   // ------------------------------------------------ Office's own formats
-  api.get('/templates', (_q, r) => { r.json(db.all('SELECT id,name,body FROM templates ORDER BY name').map(t => ({ ...t, body: JSON.parse(t.body) }))); });
+  api.get('/templates', (_q, r) => { r.json(db.all<{ id: number; name: string; body: string }>('SELECT id,name,body FROM templates ORDER BY name').map(t => ({ ...t, body: JSON.parse(t.body) }))); });
   api.post('/templates', canWrite, (q, r) => {
     const b = z.object({ name: str(200, 1), body: Body }).parse(q.body);
     r.status(201).json({ id: db.insert('templates', { name: b.name, body: JSON.stringify(b.body), created_by: q.user!.id, created_at: new Date().toISOString() }) });
@@ -484,11 +494,12 @@ export function createApp(db: Db, opts: { setupCode: string; dev?: boolean }) {
 
   api.use((_q, _r, n) => n(new HttpError(404, 'Not found (नहीं मिला)')));
   // Express 4 does not catch a rejected async handler, so wrap every handler once.
-  for (const layer of api.stack as any[]) for (const h of layer.route?.stack || []) {
+  type Handler = (q: Request, r: Response, n: (e?: unknown) => void) => unknown;
+  for (const layer of api.stack as unknown as { route?: { stack: { handle: Handler }[] } }[]) for (const h of layer.route?.stack || []) {
     const f = h.handle;
     if (f.length < 4) h.handle = (q: Request, r: Response, n: (e?: unknown) => void) => { try { Promise.resolve(f(q, r, n)).catch(n); } catch (e) { n(e); } };
   }
-  api.use((e: any, _q: Request, r: Response, _n: unknown) => {
+  api.use((e: Error & { type?: string }, _q: Request, r: Response, _n: unknown) => {
     if (r.headersSent) return void r.end();
     if (e instanceof z.ZodError) return void r.status(400).json({ error: e.issues.slice(0, 3).map(i => (i.code === 'custom' || i.code === 'invalid_format' || (i.code === 'too_small' && i.message.startsWith('Password')) ? i.message : `Check "${i.path.join('.')}": ${i.message}`)).join('. ') });
     if (e instanceof HttpError) return void r.status(e.status).json({ error: e.message });

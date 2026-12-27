@@ -1,4 +1,4 @@
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite';
 
 const SCHEMA = `
 CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, designation TEXT NOT NULL DEFAULT '',
@@ -41,8 +41,8 @@ export class Db {
     if (v === 0) this.tx(() => this.raw.exec(SCHEMA + 'PRAGMA user_version=1;'));
     else if (v !== 1) throw new Error(`Database version ${v} is newer than this program. Update the program.`);
   }
-  get<T = any>(sql: string, ...p: SQLInputValue[]) { return this.raw.prepare(sql).get(...p) as T | undefined; }
-  all<T = any>(sql: string, ...p: SQLInputValue[]) { return this.raw.prepare(sql).all(...p) as T[]; }
+  get<T = Record<string, SQLOutputValue>>(sql: string, ...p: SQLInputValue[]) { return this.raw.prepare(sql).get(...p) as T | undefined; }
+  all<T = Record<string, SQLOutputValue>>(sql: string, ...p: SQLInputValue[]) { return this.raw.prepare(sql).all(...p) as T[]; }
   run(sql: string, ...p: SQLInputValue[]) { return this.raw.prepare(sql).run(...p); }
   insert(table: string, row: Record<string, SQLInputValue>) {
     const k = Object.keys(row);

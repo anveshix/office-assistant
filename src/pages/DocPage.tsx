@@ -6,7 +6,7 @@ import Scans from '../Scans.tsx';
 import { checkDoc, type Finding } from '../shared/layout.ts';
 import { FORMS, MODES, PRIORITIES } from '../shared/presets.ts';
 import { DESKS, TEMPLATES, buildDoc, emptyDoc, replySeed, templateById, type Template } from '../shared/templates.ts';
-import { TABLE_MARK, type DocBody, type DocRow, type FileRow, type InwardRow, type Lang, type Priority } from '../shared/types.ts';
+import { TABLE_MARK, type DocBody, type DocRow, type Entry, type FileRow, type InwardRow, type Lang, type Priority } from '../shared/types.ts';
 import { dmy } from '../shared/util.ts';
 import { Ask, Dialog, Field, History, Loading, PageHead, Problem, Select, Tag, Urgent, bi, can, useAction, useOffice } from '../ui.tsx';
 import { FilePick } from './Files.tsx';
@@ -55,11 +55,11 @@ function Assist({ body, onDone }: { body: DocBody; onDone: (x: { subject: string
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { toast('The microphone is blocked. Allow it in the browser; it also needs https. (माइक की अनुमति दें)', true); return; }
     const chunks: Blob[] = [], m = new MediaRecorder(stream); mr.current = m;
     m.ondataavailable = e => chunks.push(e.data);
-    m.onstop = () => { setRec(false); stream.getTracks().forEach(t => t.stop()); a.run(async () => { const mime = (m.mimeType || 'audio/webm').split(';')[0]; const r = await api('POST', '/ai/transcribe', { mime, data: await toBase64(new Blob(chunks)) }); setText(t => (t ? t + '\n' : '') + r.text); }); };
+    m.onstop = () => { setRec(false); stream.getTracks().forEach(t => t.stop()); a.run(async () => { const mime = (m.mimeType || 'audio/webm').split(';')[0]; const r = await api<{ text: string }>('POST', '/ai/transcribe', { mime, data: await toBase64(new Blob(chunks)) }); setText(t => (t ? t + '\n' : '') + r.text); }); };
     m.start(); setRec(true);
   };
-  return <section className="rounded-md border border-slate-200 bg-slate-50 p-4"><Field label="Tell the AI what to write or change (ए.आई. को निर्देश)" hint="Phone, Aadhaar, bank numbers and e-mail are hidden before sending. Names are not. Do not use for confidential papers."><textarea className="inp h-24" value={text} onChange={e => setText(e.target.value)} placeholder="Example: make it firmer and ask for the report in 3 days (उदाहरण: 3 दिनों में प्रतिवेदन माँगें)" /></Field>
-    <div className="mt-2 flex flex-wrap gap-2"><button type="button" className="btn" disabled={a.busy && !rec} onClick={dictate}>{rec ? <><Square size={15} />Stop (रोकें)</> : <><Mic size={15} />Dictate (बोलकर लिखें)</>}</button><button type="button" className="btn-main" disabled={a.busy || rec || !text.trim()} onClick={() => a.run(async () => { const r = await api('POST', '/ai/draft', { form: body.form, lang: body.lang, instruction: text, subject: body.subject, paras: body.paras }); setVerify(r.verify); onDone(r); }, 'Text updated. Check the facts (तथ्य जाँच लें)')}><Sparkles size={15} />{a.busy ? 'Writing (लिखा जा रहा है)…' : 'Write (लिखें)'}</button></div>
+  return <section className="rounded-md border border-slate-200 bg-slate-50 p-4"><Field label="Tell the AI what to write or change (ए.आई. को निर्देश)" hint="Phone, Aadhaar, bank numbers and e-mail are hidden before sending. Names are not. Do not use for confidential papers. (नाम नहीं छिपते, गोपनीय पत्र हेतु प्रयोग न करें)"><textarea className="inp h-24" value={text} onChange={e => setText(e.target.value)} placeholder="Example: make it firmer and ask for the report in 3 days (उदाहरण: 3 दिनों में प्रतिवेदन माँगें)" /></Field>
+    <div className="mt-2 flex flex-wrap gap-2"><button type="button" className="btn" disabled={a.busy && !rec} onClick={dictate}>{rec ? <><Square size={15} />Stop (रोकें)</> : <><Mic size={15} />Dictate (बोलकर लिखें)</>}</button><button type="button" className="btn-main" disabled={a.busy || rec || !text.trim()} onClick={() => a.run(async () => { const r = await api<{ subject: string; paras: string[]; verify: string[] }>('POST', '/ai/draft', { form: body.form, lang: body.lang, instruction: text, subject: body.subject, paras: body.paras }); setVerify(r.verify); onDone(r); }, 'Text updated. Check the facts (तथ्य जाँच लें)')}><Sparkles size={15} />{a.busy ? 'Writing (लिखा जा रहा है)…' : 'Write (लिखें)'}</button></div>
     {verify.length > 0 && <div className="mt-3 text-sm"><b>Check before you cite (उद्धृत करने से पहले जाँचें)</b><ul className="list-disc pl-5">{verify.map(v => <li key={v}>{v}</li>)}</ul></div>}</section>;
 }
 
@@ -83,7 +83,7 @@ function Editor({ start, meta: m0, row, fileNo, diary, onSaved }: { start: DocBo
   const pickSigner = (i: number) => { setSigner(i); const s = office.signatories[i]; setBody(b => ({ ...b, signName: s.name[b.lang], signDesig: s.desig[b.lang] })); setDirty(true); };
   const save = (then?: string) => a.run(async () => {
     const b = { body, ...meta };
-    const r = saved.current.id ? await api('PUT', `/documents/${saved.current.id}`, { ...b, version: saved.current.version }) : await api('POST', '/documents', b);
+    const r = saved.current.id ? await api<{ id: number; version: number }>('PUT', `/documents/${saved.current.id}`, { ...b, version: saved.current.version }) : await api<{ id: number; version: number }>('POST', '/documents', b);
     saved.current = r; setDirty(false); window.unsaved = false;
     if (then === 'submit') await api('POST', `/documents/${r.id}/submit`);
     onSaved(r.id, then);
@@ -101,9 +101,9 @@ function Editor({ start, meta: m0, row, fileNo, diary, onSaved }: { start: DocBo
           {t && t.fields.length > 0 && <div className="flex flex-wrap gap-1 border-b border-slate-200" role="tablist">{([['fields', '1. Fill details (विवरण भरें)'], ['text', '2. Edit the text (पाठ संपादन)']] as const).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`-mb-px border-b-2 px-3 py-2 text-sm font-semibold ${tab === k ? 'border-ink-2 text-ink-2' : 'border-transparent text-slate-500'}`} onClick={() => setTab(k)}>{l}</button>)}</div>}
           {t?.tip && <p className="rounded-md bg-sky-50 px-3 py-2 text-sm text-sky-900">{t.tip}</p>}
           {tab === 'fields' && t ? <>
-            {touched && <div className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">You have edited the text by hand. Changing a detail here will not alter it. <button className="font-semibold underline" onClick={() => { if (confirm('Rebuild the text from these details? Your edits to the text will be lost. (पाठ पुनः बनाएँ?)')) { rebuild(body.fields); setTouched(false); } }}>Rebuild the text (पुनः बनाएँ)</button></div>}
+            {touched && <div className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">You have edited the text by hand. Changing a detail here will not alter it. (पाठ हाथ से बदला गया है, यहाँ का बदलाव उसमें नहीं जाएगा) <button className="font-semibold underline" onClick={() => { if (confirm('Rebuild the text from these details? Your edits to the text will be lost. (पाठ पुनः बनाएँ?)')) { rebuild(body.fields); setTouched(false); } }}>Rebuild the text (पुनः बनाएँ)</button></div>}
             {t.fields.map(f => { const set = (v: string) => { const fields = { ...body.fields, [f.k]: v }; if (touched) { setBody({ ...body, fields }); setDirty(true); } else rebuild(fields); }; const v = body.fields[f.k] || '';
-              return <Field key={f.k} label={bi(f)} hint={f.t === 'amount' ? 'Figures only; words are added (केवल अंक लिखें)' : undefined}>{f.t === 'area' ? <textarea className="inp field-sizing-content min-h-20" value={v} onChange={e => set(e.target.value)} /> : <input type={f.t === 'date' ? 'date' : 'text'} inputMode={f.t === 'amount' ? 'decimal' : undefined} className="inp" value={v} onChange={e => set(e.target.value)} />}</Field>; })}
+              return <Field key={f.k} label={bi(f)} hint={f.t === 'amount' ? 'Figures only; words are added (केवल अंक लिखें)' : f.optional ? 'Leave blank if there is none (न हो तो रिक्त छोड़ें)' : undefined}>{f.t === 'area' ? <textarea className="inp field-sizing-content min-h-20" value={v} onChange={e => set(e.target.value)} /> : <input type={f.t === 'date' ? 'date' : 'text'} inputMode={f.t === 'amount' ? 'decimal' : undefined} className="inp" value={v} onChange={e => set(e.target.value)} />}</Field>; })}
           </> : <>
             {FORMS[body.form].title || body.title ? T('title', 'Heading (शीर्षक)') : null}
             {body.form !== 'note' && <Field label={body.form === 'endorsement' ? 'Copy to, one per line (प्रतिलिपि)' : 'To (सेवा में)'}><textarea className="inp field-sizing-content min-h-20" value={body.to} onChange={e => edit({ to: e.target.value })} /></Field>}
@@ -131,10 +131,10 @@ function Editor({ start, meta: m0, row, fileNo, diary, onSaved }: { start: DocBo
   </>;
 }
 
-function View({ d, reload }: { d: DocRow & { history: any[] }; reload: () => void }) {
+function View({ d, reload }: { d: DocRow & { history: Entry[] }; reload: () => void }) {
   const { office, user, today, toast } = useOffice(), a = useAction(), [box, setBox] = useState(''), w = can(user, 'write'), ok = can(user, 'approve');
   const ctx = { office, letterNo: d.letter_no, date: d.dispatch_date || (d.form === 'note' ? d.approved_date || d.created_at.slice(0, 10) : null), fileNo: d.file_no };
-  const post = (p: string, b?: unknown) => api('POST', `/documents/${d.id}/${p}`, b);
+  const post = (p: string, b?: unknown) => api<{ letter_no: string; dispatch_date: string }>('POST', `/documents/${d.id}/${p}`, b);
   const [dis, setDis] = useState({ mode: 'dak', tracking: '', postage: '', reply_due: '', dispose: !!d.inward_id });
   const [paper, setPaper] = useState({ by: [office.signatories[0].name.hi, office.signatories[0].desig.hi].filter(Boolean).join(', '), date: today });
   const word = () => a.run(async () => { const { toWord } = await import('../word.ts'); download(`${(d.letter_no || d.subject).replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 60)}.docx`, await toWord(d.body, ctx), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'); });
@@ -173,7 +173,7 @@ function View({ d, reload }: { d: DocRow & { history: any[] }; reload: () => voi
 export default function DocPage({ id, params }: { id?: number; params: Record<string, string> }) {
   const { office, user } = useOffice();
   const from = params.copy || params.remind;
-  const doc = useLoad<DocRow & { history: any[] }>(id ? `/documents/${id}` : from ? `/documents/${from}` : null);
+  const doc = useLoad<DocRow & { history: Entry[] }>(id ? `/documents/${id}` : from ? `/documents/${from}` : null);
   const inw = useLoad<InwardRow>(params.reply ? `/inward/${params.reply}` : null), file = useLoad<FileRow>(params.file ? `/files/${params.file}` : null);
   const [lang, setLang] = useState<Lang>('hi'), [picked, setPicked] = useState<DocBody | null>(null);
   const error = doc.error || inw.error || file.error;

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, go, qs, useLoad } from '../api.ts';
 import Scans from '../Scans.tsx';
 import { FORMS, RETENTION } from '../shared/presets.ts';
-import type { FileRow, Movement } from '../shared/types.ts';
+import type { DocRow, Entry, FileRow, InwardRow, Movement } from '../shared/types.ts';
 import { daysBetween, dmy } from '../shared/util.ts';
 import { Dialog, Empty, Field, History, Loading, PageHead, Pager, Problem, Select, Tag, bi, can, useAction, useOffice } from '../ui.tsx';
 import { sections, toCsv, useRegister } from './Inward.tsx';
@@ -21,11 +21,11 @@ export function FilePick({ value, label, onChange }: { value: number | null; lab
 function FileForm({ row, onClose, onDone }: { row?: FileRow; onClose: () => void; onDone: (id: number) => void }) {
   const { office, user, toast } = useOffice(), a = useAction();
   const [v, setV] = useState({ subject: '', section: user.section || office.sections[0].code, index_head: '', keywords: '', retention: 'C5', location: '', ...row }), set = (x: Partial<typeof v>) => setV({ ...v, ...x });
-  return <Dialog title={row ? 'Change file index (अनुक्रमणी संशोधन)' : 'Open a new file (नई संचिका खोलें)'} onClose={onClose}><form className="space-y-4" onSubmit={e => { e.preventDefault(); a.run(async () => { if (row) { await api('PATCH', `/files/${row.id}`, v); onDone(row.id); } else { const r = await api('POST', '/files', v); toast(`File number ${r.file_no} (संचिका संख्या)`); onDone(r.id); } }); }}>
+  return <Dialog title={row ? 'Change file index (अनुक्रमणी संशोधन)' : 'Open a new file (नई संचिका खोलें)'} onClose={onClose}><form className="space-y-4" onSubmit={e => { e.preventDefault(); a.run(async () => { if (row) { await api('PATCH', `/files/${row.id}`, v); onDone(row.id); } else { const r = await api<{ id: number; file_no: string }>('POST', '/files', v); toast(`File number ${r.file_no} (संचिका संख्या)`); onDone(r.id); } }); }}>
     <Field label="Subject (संचिका का विषय)"><textarea className="inp h-16" required value={v.subject} onChange={e => set({ subject: e.target.value })} /></Field>
     {!row && <Field label="Section (शाखा)"><Select value={v.section} onChange={x => set({ section: x })} options={sections(office)} /></Field>}
-    <Field label="Index head (अनुक्रमणी शीर्ष)" hint="The main word under which people will look for it, such as Transfer, Pension, RTE"><input className="inp" value={v.index_head} onChange={e => set({ index_head: e.target.value })} /></Field><Field label="Other search words (अन्य खोज शब्द)"><input className="inp" value={v.keywords} onChange={e => set({ keywords: e.target.value })} /></Field>
-    <Field label="Keep the record for (अभिलेख संधारण अवधि)" hint="Counted from the day the file is closed. Follow your State's retention schedule."><Select value={v.retention} onChange={x => set({ retention: x })} options={RETENTION} /></Field><Field label="Rack / almirah (अलमारी, रैक)"><input className="inp" value={v.location} onChange={e => set({ location: e.target.value })} /></Field>
+    <Field label="Index head (अनुक्रमणी शीर्ष)" hint="The main word under which people will look for it, such as Transfer, Pension, RTE (जिस मुख्य शब्द से संचिका खोजी जाएगी)"><input className="inp" value={v.index_head} onChange={e => set({ index_head: e.target.value })} /></Field><Field label="Other search words (अन्य खोज शब्द)"><input className="inp" value={v.keywords} onChange={e => set({ keywords: e.target.value })} /></Field>
+    <Field label="Keep the record for (अभिलेख संधारण अवधि)" hint="Counted from the day the file is closed. Follow your State's retention schedule. (बंद होने की तिथि से, राज्य की अनुसूची के अनुसार)"><Select value={v.retention} onChange={x => set({ retention: x })} options={RETENTION} /></Field><Field label="Rack / almirah (अलमारी, रैक)"><input className="inp" value={v.location} onChange={e => set({ location: e.target.value })} /></Field>
     <div className="flex justify-end gap-2"><button type="button" className="btn" onClick={onClose}>Go back (वापस)</button><button className="btn-main" disabled={a.busy}>{row ? 'Save changes (सहेजें)' : 'Open file (संचिका खोलें)'}</button></div></form></Dialog>;
 }
 function Move({ f, onClose, onDone }: { f: FileRow; onClose: () => void; onDone: () => void }) {
@@ -34,10 +34,10 @@ function Move({ f, onClose, onDone }: { f: FileRow; onClose: () => void; onDone:
 }
 
 function Detail({ id }: { id: number }) {
-  const { user, office, today } = useOffice(), { data: f, error, reload } = useLoad<FileRow & { movements: Movement[]; documents: any[]; inward: any[]; history: any[] }>(`/files/${id}`), [box, setBox] = useState(''), a = useAction();
+  const { user, office, today } = useOffice(), { data: f, error, reload } = useLoad<FileRow & { movements: Movement[]; documents: DocRow[]; inward: InwardRow[]; history: Entry[] }>(`/files/${id}`), [box, setBox] = useState(''), a = useAction();
   if (error) return <Problem text={error} />; if (!f) return <Loading />;
   const w = can(user, 'write'), done = () => { setBox(''); reload(); };
-  const papers = [...f.inward.map(i => ({ d: i.received_date, n: `आगत ${i.diary_no}/${i.year}`, s: i.subject, w: i.sender, h: `inward/${i.id}`, st: i.status })), ...f.documents.map(d => ({ d: d.dispatch_date || d.created_at.slice(0, 10), n: d.letter_no ? `निर्गत ${d.letter_no}` : bi(FORMS[d.form as 'note']), s: d.subject, w: '', h: `document/${d.id}`, st: d.status }))].sort((x, y) => x.d.localeCompare(y.d));
+  const papers = [...f.inward.map(i => ({ d: i.received_date, n: `आगत ${i.diary_no}/${i.year}`, s: i.subject, w: i.sender, h: `inward/${i.id}`, st: i.status })), ...f.documents.map(d => ({ d: d.dispatch_date || d.created_at.slice(0, 10), n: d.letter_no ? `निर्गत ${d.letter_no}` : bi(FORMS[d.form]), s: d.subject, w: '', h: `document/${d.id}`, st: d.status }))].sort((x, y) => x.d.localeCompare(y.d));
   return <>
     <PageHead en={f.file_no} hi="संचिका"><a className="btn" href="#/files">Register (पंजी)</a>{w && f.status === 'open' && <><button className="btn" onClick={() => setBox('edit')}>Change index (अनुक्रमणी)</button><button className="btn" disabled={a.busy} onClick={() => confirm('Close this file? The retention period starts today. (संचिका बंद करें?)') && a.run(() => api('POST', `/files/${id}/close`).then(reload), 'File closed (संचिका बंद)')}>Close file (बंद करें)</button><button className="btn" onClick={() => setBox('move')}>Send file (भेजें)</button><a className="btn-main" href={`#/new?file=${id}&t=note`}>Write a note (टिप्पणी लिखें)</a></>}{w && f.status === 'closed' && <button className="btn" onClick={() => a.run(() => api('POST', `/files/${id}/reopen`).then(reload))}>Reopen (पुनः खोलें)</button>}</PageHead>
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[2fr_1fr]">
@@ -51,7 +51,7 @@ function Detail({ id }: { id: number }) {
 }
 
 export default function Files({ id, params }: { id?: number; params: Record<string, string> }) {
-  const { user, office, today } = useOffice(), r = useRegister('/files', params), a = useAction(), [adding, setAdding] = useState(false);
+  const { user, office, today } = useOffice(), r = useRegister<FileRow>('/files', params), a = useAction(), [adding, setAdding] = useState(false);
   if (id) return <Detail id={id} />;
   return <>
     <PageHead en="Files" hi="संचिका पंजी एवं अनुक्रमणी"><button className="btn" onClick={() => a.run(async () => toCsv(`files-${today}.csv`, ['File no.', 'Index head', 'Subject', 'Section', 'Search words', 'With', 'Since', 'Place', 'Retention', 'Opened', 'Closed', 'Review', 'Status'], (await r.all()).rows.map((f: FileRow) => [f.file_no, f.index_head, f.subject, f.section, f.keywords, f.holder, dmy(f.held_since), f.location, f.retention, dmy(f.opened_date), dmy(f.closed_date), dmy(f.review_date), f.status])))}><Download size={16} />Excel (CSV)</button><button className="btn" disabled={!r.data?.total} onClick={r.print}><Printer size={16} />Print (मुद्रण)</button>{can(user, 'write') && <button className="btn-main" onClick={() => setAdding(true)}><Plus size={16} />Open a file (संचिका खोलें)</button>}</PageHead>

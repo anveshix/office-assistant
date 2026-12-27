@@ -160,3 +160,15 @@ test('personal numbers are masked before text goes to the AI', () => {
   assert.equal(m.masked, 'आधार <<1>>, मो० <<2>>, <<3>>, पत्रांक 123, 27.12.2026');
   assert.equal(m.restore('<<2>> <<1>>'), '9876543210 2345 6789 0123');
 });
+
+test('cancelling a reply makes the letter it answered pending again', async () => {
+  const i = (await clerk('POST', '/inward', inward())).body.id, d = (await clerk('POST', '/documents', { ...goodDoc(), inward_id: i })).body.id;
+  assert.equal((await admin('POST', `/documents/${d}/approve`, {})).status, 200);
+  assert.equal((await clerk('POST', `/documents/${d}/dispatch`, { mode: 'dak', dispose: true, reply_due: addDays(todayIST(), 5) })).status, 200);
+  assert.equal((await clerk('GET', `/inward/${i}`)).body.status, 'disposed');
+  const listed = async (w: string) => (await clerk('GET', `/documents?register=1&awaiting=${w}`)).body.rows.some((x: any) => x.id === d);
+  assert.equal(await listed('1'), true);
+  assert.equal(await listed('late'), false, 'a reply that is not yet due is not late');
+  assert.equal((await admin('POST', `/documents/${d}/cancel`, { remark: 'Wrong address' })).status, 200);
+  assert.equal((await clerk('GET', `/inward/${i}`)).body.status, 'open');
+});
